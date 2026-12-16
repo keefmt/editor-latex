@@ -1517,14 +1517,45 @@
     await trasEstructura(hecho.cambiados.map((c) => (c === path ? hecho.path : c)));
     mensaje('Ahora se llama ' + hecho.path + (hecho.cambiados.length ? '. Actualizado: ' + hecho.cambiados.join(', ') : ''));
   }
+  // Motor del documento principal: misma regla que motor() de tools/build.py (LuaLaTeX por defecto)
+  async function motorDelProyecto() {
+    try {
+      const r = await api('GET', '/api/file?path=' + encodeURIComponent(state.principal), undefined, T_FICHERO);
+      if (r.ok) {
+        const m = /^%\s*!TEX\s+(?:TS-)?program\s*=\s*(pdflatex|xelatex|lualatex)\s*$/im.exec(String(r.data.text || '').slice(0, 2000));
+        if (m) return { lualatex: 'LuaLaTeX', xelatex: 'XeLaTeX', pdflatex: 'pdfLaTeX' }[m[1].toLowerCase()];
+      }
+    } catch { /* sin lectura: LuaLaTeX */ }
+    return 'LuaLaTeX';
+  }
   $('btn-zip').addEventListener('click', async () => {
-    if (!(await guardarSiSucio())) return;
-    const f = await fetch('/api/zip', { headers: cabeceras() }).catch(() => null);
-    if (!f || !f.ok) { mensaje('No se pudo crear el ZIP: ' + (f ? (await f.json().catch(() => ({}))).error || f.status : 'sin conexión'), true); return; }
-    const url = URL.createObjectURL(await f.blob());
-    el('a', { href: url, download: state.nombre + '.zip' }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    mensaje('ZIP descargado');
+    const btn = $('btn-zip');
+    let cuerpo;
+    btn.disabled = true;   // mientras se genera el ZIP
+    try {
+      if (!(await guardarSiSucio())) return;
+      const f = await fetch('/api/zip', { headers: cabeceras() }).catch(() => null);
+      if (!f || !f.ok) { mensaje('No se pudo crear el ZIP: ' + (f ? (await f.json().catch(() => ({}))).error || f.status : 'sin conexión'), true); return; }
+      const url = URL.createObjectURL(await f.blob());
+      el('a', { href: url, download: state.nombre + '.zip' }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      mensaje('ZIP descargado');
+      const motor = await motorDelProyecto();
+      const pasos = [
+        'En Overleaf, crea un proyecto con «Upload Project» y elige el ZIP.',
+        'En los ajustes del proyecto, pon «Compiler» en ' + motor + '.' + (motor !== 'pdfLaTeX' ? ' Con pdfLaTeX, el que Overleaf usa por defecto, no compila.' : ''),
+        state.principal !== 'main.tex' && 'Elige ' + state.principal + ' como «Main document».',
+      ];
+      cuerpo = el('div', null,
+        el('p', { text: state.nombre + '.zip contiene los textos, las figuras y la bibliografía del proyecto.' }),
+        el('ol', null, pasos.filter(Boolean).map((t) => el('li', { text: t }))),
+        el('p', { class: 'ayuda', text: 'En otro editor LaTeX, descomprime el ZIP y compila ' + state.principal + ' con ' + motor + '. Es una copia: lo que cambies fuera no vuelve a esta app.' }));
+    } finally {
+      btn.disabled = false;
+      if (document.activeElement === document.body) btn.focus();   // al desactivarlo perdió el foco: así vuelve a él al cerrar el diálogo
+    }
+    // 'Cerrar' está en SALIDAS: así Esc cierra el diálogo
+    await dialogo('Proyecto descargado', cuerpo, [{ texto: 'Cerrar', valor: 'si', cls: 'primario' }]);
   });
 
   /* ===================== 12b. Interfaz: tema, paneles, separadores, barra de estado ===================== */
@@ -2363,7 +2394,7 @@
       { etq: 'Historial del fichero: comparar y restaurar', tipo: 'Acción', ic: 'i-reloj', run: clic('btn-historial'), ok: () => !!state.path },
       { etq: state.tesis ? 'Nuevo capítulo o apéndice' : 'Nuevo fichero', tipo: 'Acción', ic: 'i-mas', run: () => dialogoNuevo() },
       { etq: 'Cambiar el nombre del fichero abierto', tipo: 'Acción', ic: 'i-lapiz', run: () => dialogoRenombrar(state.path), ok: () => (state.ficheros || []).some((f) => f.path === state.path && f.renombrable) },
-      { etq: 'Descargar el proyecto en ZIP', tipo: 'Acción', ic: 'i-descargar', run: clic('btn-zip') },
+      { etq: 'Descargar el proyecto LaTeX (ZIP, Overleaf)', tipo: 'Acción', ic: 'i-descargar', run: clic('btn-zip') },
       { etq: 'Mostrar u ocultar el panel izquierdo', tipo: 'Alt+1', grupo: 'Ventana', ic: 'i-izq', run: () => alternarPanel('arbol') },
       { etq: 'Mostrar u ocultar el panel derecho', tipo: 'Alt+2', grupo: 'Ventana', ic: 'i-der', run: () => alternarPanel('panel') },
       { etq: 'Modo concentración', tipo: 'Alt+3', grupo: 'Ventana', ic: 'i-concentrar', run: () => concentrar() },

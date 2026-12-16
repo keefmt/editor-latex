@@ -118,8 +118,11 @@ El menú «Más acciones» reúne el resto:
 | Comprobar referencias | Busca citas, etiquetas y siglas que no existen |
 | Limpiar y recompilar | Borra los ficheros auxiliares y compila de cero |
 | Word | Descarga el documento en `.docx` |
-| ZIP | Descarga el proyecto completo, sin los ficheros de compilación |
 | SumatraPDF | Abre el PDF en ese programa. Requiere [ajustar su ruta](docs/INSTALACION.md#sumatrapdf) |
+
+### Llevar el proyecto a Overleaf
+
+El botón **Descargar LaTeX**, en la cabecera, descarga el proyecto completo en un ZIP, sin los ficheros de compilación. Al terminar indica cómo subirlo a Overleaf y qué compilador elegir. Detalles en la [guía de uso](docs/USO.md#llevar-el-proyecto-a-overleaf-u-otro-editor).
 
 ### PDF integrado
 

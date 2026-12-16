@@ -128,6 +128,11 @@ a { color: var(--acento); }
 }
 #cabecera button { flex: none; background: transparent; color: var(--texto-2); padding: 0 10px; }
 #cabecera button.solo-icono { padding: 0; }
+/* Por debajo de 1100 px «Descargar LaTeX» queda solo con el icono, del tamaño de los solo-icono */
+@media (max-width: 1100px) {
+  #cabecera #btn-zip { padding: 0; width: var(--h-control); justify-content: center; }
+  #cabecera #btn-zip span { display: none; }
+}
 #cabecera button:hover:not(:disabled) { background: var(--superficie); color: var(--texto); }
 .titulo { font-size: var(--fs-4); font-weight: 650; letter-spacing: -.01em; margin-right: var(--s3); white-space: nowrap; }
 .nombre-fichero { font-family: var(--font-mono); font-size: var(--fs-2); color: var(--texto-2); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

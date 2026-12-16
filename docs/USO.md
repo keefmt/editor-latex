@@ -66,8 +66,17 @@ El menú «Más acciones» (tres puntos) incluye:
 | Comprobar referencias | Busca citas y referencias que no existen |
 | Limpiar y recompilar | Borra los ficheros auxiliares y compila de cero |
 | Word | Compila y descarga el documento en `.docx` |
-| ZIP | Descarga el proyecto, sin los ficheros de compilación ni el historial de git |
 | SumatraPDF | Abre el PDF en ese programa |
+
+## Llevar el proyecto a Overleaf u otro editor
+
+**Descargar LaTeX**, en la cabecera, guarda los cambios y descarga el proyecto en un ZIP: textos, figuras y bibliografía, sin los ficheros de compilación ni el historial de git. En ventanas estrechas el botón muestra solo el icono.
+
+1. En Overleaf, crea un proyecto con **Upload Project** y elige el ZIP.
+2. En los ajustes del proyecto, pon **Compiler** en el motor que indica la aplicación al descargar. Suele ser LuaLaTeX; con pdfLaTeX, el que Overleaf usa por defecto, el documento puede no compilar.
+3. Si el documento principal no es `main.tex`, elígelo en **Main document**.
+
+En otro editor, descomprime el ZIP y compila el documento principal con ese mismo motor. Es una copia: los cambios hechos fuera no vuelven a la aplicación.
 
 ## Historial y versiones
 
