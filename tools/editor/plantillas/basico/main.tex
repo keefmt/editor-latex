@@ -1,0 +1,56 @@
+\documentclass[a4paper,11pt]{scrartcl}
+
+\usepackage{fontspec}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage{csquotes}
+\usepackage{microtype}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{todonotes}
+\usepackage[backend=biber,style=authoryear]{biblatex}
+\addbibresource{bib/referencias.bib}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figuras/}}
+
+\title{Título del documento}
+\author{Nombre y apellidos}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{Primera sección}\label{sec:primera}
+Escribe aquí. Una cita se hace así: \parencite{ejemplo2024}. La tabla~\ref{tab:ejemplo} y la
+ecuación~\eqref{eq:ejemplo} se citan por su etiqueta.
+
+\begin{equation}\label{eq:ejemplo}
+  y = a x + b
+\end{equation}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Tabla de ejemplo}\label{tab:ejemplo}
+  \begin{tabular}{lr}
+    \toprule
+    Concepto & Valor \\
+    \midrule
+    Uno & 1 \\
+    Dos & 2 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% Para poner una imagen, usa el botón «PNG…» o copia el fichero en figuras/ y escribe:
+% \begin{figure}[htbp]
+%   \centering
+%   \includegraphics[width=0.8\linewidth]{nombre}
+%   \caption{Pie de la figura}\label{fig:nombre}
+% \end{figure}
+
+\section{Segunda sección}\label{sec:segunda}
+
+\printbibliography
+\end{document}

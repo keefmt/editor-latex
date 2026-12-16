@@ -1,0 +1,1773 @@
+"""Servidor local del editor de la tesis (solo stdlib).
+
+Escucha solo en 127.0.0.1, exige token y valida Host/Origin. Toda la
+compilacion pasa por tools/build.py.
+"""
+import base64
+import binascii
+import difflib
+import hashlib
+import hmac
+import io
+import json
+import mimetypes
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import webbrowser
+import zipfile
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path, PurePosixPath
+from urllib.parse import parse_qs, urlparse
+
+HERE = Path(__file__).resolve().parent
+APP = Path(__file__).resolve().parents[2]
+TOOLS = APP / "tools"
+# Proyecto abierto. Solo los cambia abrir_proyecto(); hasta entonces ABIERTO es False
+ROOT, PRINCIPAL, ABIERTO = APP, "main.tex", False
+STATIC = HERE / "static"
+# Sin depender del registro de Windows: un módulo con otro tipo no se ejecuta
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/javascript", ".mjs")
+if str(TOOLS) not in sys.path:
+    sys.path.append(str(TOOLS))
+from build import copiar, pdf_completo  # noqa: E402
+from trabajo_win import Trabajo  # noqa: E402
+import capitulos  # noqa: E402
+import historial  # noqa: E402
+import proyectos  # noqa: E402
+import synctex  # noqa: E402
+
+CONFIG = HERE / "config.json"
+SUMATRA = r"C:\Users\millaaj\LaTex\tools_ext\SumatraPDF\SumatraPDF-3.6.1-64.exe"
+
+TOKEN = secrets.token_urlsafe(24)
+PORT = 8765
+MAX_BODY = 8 * 1024 * 1024
+MAX_PNG = 20 * 1024 * 1024               # tamaño máximo de un PNG importado
+MAX_BODY_PNG = 28 * 1024 * 1024          # 20 MB en base64 + sobrecoste JSON
+NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+DETACHED = getattr(subprocess, "DETACHED_PROCESS", 0)
+ENV = dict(os.environ, PYTHONIOENCODING="utf-8")
+
+
+class ApiError(Exception):
+    def __init__(self, code, msg, **extra):
+        super().__init__(msg)
+        self.code, self.msg, self.extra = code, msg, extra
+
+
+# ------------------------------------------------------------ procesos
+_procs = set()
+_procs_lock = threading.Lock()
+
+
+def register_proc(p):
+    with _procs_lock:
+        _procs.add(p)
+
+
+def unregister_proc(p):
+    with _procs_lock:
+        _procs.discard(p)
+
+
+def kill_tree(p):
+    """Mata el proceso y todos sus descendientes."""
+    try:
+        if p.poll() is None:
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"],
+                           capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+    except Exception:
+        pass
+    try:
+        p.kill()
+    except Exception:
+        pass
+
+
+def kill_all():
+    with _procs_lock:
+        vivos = list(_procs)
+    for p in vivos:
+        kill_tree(p)
+
+
+def run_proc(cmd, timeout, cwd=None, env=None, input=None, vincular=False, al_arrancar=None):
+    """Ejecuta capturando salida; en timeout mata el arbol. -> (rc, out, err).
+    vincular: el proceso y sus hijos mueren si muere el servidor."""
+    try:
+        p = subprocess.Popen(
+            cmd, cwd=str(cwd or ROOT), env=env or ENV, creationflags=NEW_GROUP,
+            stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            encoding="utf-8", errors="replace")
+    except FileNotFoundError as e:
+        return -1, "", f"No se encuentra el ejecutable: {e}"
+    trabajo = Trabajo(p) if vincular else None
+    register_proc(p)
+    try:
+        if al_arrancar:
+            al_arrancar(p)
+        out, err = p.communicate(input=input, timeout=timeout)
+        return p.returncode, out or "", err or ""
+    except subprocess.TimeoutExpired:
+        kill_tree(p)
+        try:
+            out, err = p.communicate(timeout=10)
+        except Exception:
+            out = err = ""
+        return -1, out or "", (err or "") + f"\nTIMEOUT: supero {timeout} s"
+    finally:
+        unregister_proc(p)
+        if trabajo:
+            trabajo.cerrar()
+
+
+def py_tool(script, *args, timeout=60, al_arrancar=None):
+    return run_proc([sys.executable, str(TOOLS / script), *map(str, args)], timeout,
+                    env=dict(ENV, EDITOR_PROYECTO=str(ROOT), EDITOR_PRINCIPAL=PRINCIPAL), vincular=True, al_arrancar=al_arrancar)
+
+
+# ------------------------------------------------------------ ficheros
+def _es_git(parte):
+    return parte.rstrip(" .").lower() == ".git"   # Windows ignora los puntos y espacios finales
+
+
+def safe_rel(p):
+    """Valida una ruta relativa de la API y devuelve la Path absoluta bajo ROOT."""
+    if not isinstance(p, str) or not p.strip():
+        raise ApiError(400, "ruta vacia")
+    s = p.strip().replace("\\", "/")
+    if s.startswith("/") or re.match(r"^[A-Za-z]:", s):
+        raise ApiError(400, "ruta absoluta no permitida")
+    partes = [x for x in s.split("/") if x not in ("", ".")]
+    if not partes:
+        raise ApiError(400, "ruta vacia")
+    for c in partes:
+        if c == ".." or ":" in c or _es_git(c):
+            raise ApiError(400, "ruta no permitida")
+    full = (ROOT / PurePosixPath(*partes)).resolve()
+    try:
+        reales = full.relative_to(ROOT).parts
+    except ValueError:
+        raise ApiError(400, "ruta fuera de la tesis")
+    if any(_es_git(c) for c in reales):   # p. ej. GIT~1, el nombre corto de .git
+        raise ApiError(400, "ruta no permitida")
+    return full
+
+
+def rel_of(full):
+    return full.relative_to(ROOT).as_posix()
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def write_atomic(path, data):
+    """Escritura atomica en el mismo directorio (+ os.replace)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp_ed_")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        for i in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if i == 4:
+                    raise
+                threading.Event().wait(0.2)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def detect_eol(raw):
+    return "\r\n" if b"\r\n" in raw else "\n"
+
+
+def codificar(texto, raw):
+    """Texto del editor -> bytes con el BOM y los finales de linea que tenia el fichero (raw).
+    Si estaban mezclados, las lineas que no cambian conservan el suyo."""
+    bom = b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b""
+    crlf, total = raw.count(b"\r\n"), raw.count(b"\n")
+    if crlf in (0, total):
+        return bom + (texto.replace("\n", "\r\n") if crlf else texto).encode("utf-8")
+    try:
+        viejas = raw.decode("utf-8-sig").split("\n")
+    except UnicodeDecodeError:
+        viejas = raw.decode("cp1252", errors="replace").split("\n")
+    nuevas, limpias = texto.split("\n"), [x.removesuffix("\r") for x in viejas]
+    n, m = len(nuevas), len(viejas)
+    i = k = 0
+    while i < min(n, m) and nuevas[i] == limpias[i]:
+        i += 1
+    while k < min(n, m) - i and nuevas[n - 1 - k] == limpias[m - 1 - k]:
+        k += 1
+    fin = "\r" if crlf * 2 >= total else ""
+    res = viejas[:i] + [x + fin for x in nuevas[i:n - k]] + viejas[m - k:]
+    res[-1] = res[-1].removesuffix("\r")   # tras la ultima linea no hay salto
+    return bom + "\n".join(res).encode("utf-8")
+
+
+def decode(raw):
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    return raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+
+def decode_editable(raw):
+    """-> (texto, es_utf8). Si no es UTF-8 se interpreta como Windows-1252, sin tocar el disco."""
+    try:
+        raw.decode("utf-8")
+        return decode(raw), True
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace").replace("\r\n", "\n"), False
+
+
+# Versiones anteriores de cada fichero, por proyecto. Se ven en «Historial». Git las ignora.
+COPIAS = HERE / ".copias"
+
+
+def copias_proyecto():
+    COPIAS.mkdir(exist_ok=True)
+    if not (COPIAS / ".gitignore").exists():
+        (COPIAS / ".gitignore").write_text("*\n", encoding="utf-8")
+    return COPIAS / ident(ROOT)
+
+
+def copia_automatica(rel, raw, forzar=False):
+    """-> si hay copia. Un fallo aqui nunca debe impedir guardar."""
+    try:
+        historial.copiar(copias_proyecto(), rel, raw, forzar)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+# Copias de lo que se va a descartar (conflictos, recargas, conversiones). Git las ignora.
+RESPALDOS = HERE / ".respaldos"
+MAX_RESPALDOS = 200
+
+
+def respaldar(rel, data):
+    """Guarda una copia de data y poda las mas antiguas. -> nombre del fichero."""
+    RESPALDOS.mkdir(exist_ok=True)
+    ign = RESPALDOS / ".gitignore"
+    if not ign.exists():
+        ign.write_text("*\n", encoding="utf-8")
+    base = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() % 10**9:09d}"
+    otro = ROOT.name + "__" if ABIERTO and ROOT != APP else ""
+    nombre = base + "_" + otro + rel.replace("/", "__")
+    write_atomic(RESPALDOS / nombre, data)
+    copias = sorted(f for f in RESPALDOS.iterdir() if f.is_file() and not f.name.startswith("."))
+    for f in copias[:-MAX_RESPALDOS]:
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    return nombre
+
+
+def diferencias(disco, editor, limite=400):
+    """Diff unificado disco -> editor, recortado; None si es demasiado grande para calcularlo."""
+    a, b = disco.split("\n"), editor.split("\n")
+    if len(a) + len(b) > 20000:
+        return None
+    d = list(difflib.unified_diff(a, b, "en disco", "en el editor", lineterm="", n=1))
+    return "\n".join(d[:limite]) + ("\n… (recortado)" if len(d) > limite else "")
+
+
+def mtime_of(path):
+    return path.stat().st_mtime
+
+
+# ------------------------------------------------------------ recuentos
+RE_COMENT = re.compile(r"(?<!\\)%.*$", re.M)
+RE_TODO = re.compile(r"\\(?:todo|TODO)\b")
+RE_QUITAR = [
+    re.compile(r"\\(?:todo|TODO)\b(?:\[[^\]]*\])?(?:\{(?:[^{}]|\{[^{}]*\})*\})?"),
+    re.compile(r"\\label\{[^}]*\}"),
+    re.compile(r"\\(?:ref|cref|Cref|eqref)\*?\{[^}]*\}"),
+    re.compile(r"\\[A-Za-z]*cite[A-Za-z]*\*?(?:\[[^\]]*\]){0,2}\{[^}]*\}"),
+    re.compile(r"\\(?:input|include)\{[^}]*\}"),
+    re.compile(r"\\includegraphics\*?(?:\[[^\]]*\])?\{[^}]*\}"),
+    re.compile(r"\\(?:begin|end)\{[^}]*\}"),
+]
+RE_CMD = re.compile(r"\\[A-Za-z@]+\*?")
+RE_SIMB = re.compile(r"[{}\[\]$&~^_]")
+RE_PAL = re.compile(r"[^\W\d_][\w'’-]*")
+
+
+def strip_comments(t):
+    return RE_COMENT.sub("", t)
+
+
+def contar(texto):
+    """-> (palabras, todos) de un texto LaTeX."""
+    t = strip_comments(texto)
+    todos = len(RE_TODO.findall(t))
+    for r in RE_QUITAR:
+        t = r.sub(" ", t)
+    t = RE_CMD.sub(" ", t)
+    t = RE_SIMB.sub(" ", t)
+    return len(RE_PAL.findall(t)), todos
+
+
+def es_tesis():
+    """Proyecto con la estructura de la tesis: capitulos/, frontmatter/, figuras/capNN/..."""
+    return (ROOT / "capitulos").is_dir()
+
+
+def ident(ruta):
+    return sha(str(ruta).lower().encode("utf-8"))[:12]
+
+
+def fuentes(*exts):
+    """Ficheros del proyecto con esas extensiones, sin build/ ni carpetas ocultas -> [(rel, Path)]."""
+    res = []
+    for ext in exts:
+        for f in ROOT.rglob("*" + ext):
+            partes = f.relative_to(ROOT).parts
+            if partes[0] not in EXCL_TEX and not any(x.startswith(".") for x in partes):
+                res.append(("/".join(partes), f))
+    return sorted(res, key=lambda x: (x[0].count("/") > 0, x[0].lower()))
+
+
+def lista_ficheros():
+    if not es_tesis():
+        return [(rel.rpartition("/")[0] or "documento", f) for rel, f in fuentes(".tex", ".bib")]
+    res = []
+    for grupo in ("capitulos", "frontmatter", "apendices"):
+        d = ROOT / grupo
+        if d.is_dir():
+            res += [(grupo, f) for f in sorted(d.glob("*.tex"))]
+    for grupo, rel in (("config", "config/metadata.tex"), ("bib", "bib/tesis.bib"),
+                       ("glosario", "glosario/siglas.tex")):
+        f = ROOT / rel
+        if f.is_file():
+            res.append((grupo, f))
+    return res
+
+
+def api_tree():
+    files = []
+    for grupo, f in lista_ficheros():
+        words = todos = None
+        if f.suffix == ".tex":
+            try:
+                words, todos = contar(decode(f.read_bytes()))
+            except OSError:
+                pass
+        files.append({"path": rel_of(f), "grupo": grupo, "words": words, "todos": todos,
+                      "renombrable": renombrable(rel_of(f))})
+    return {"files": files, "raiz": ident(ROOT), "nombre": ROOT.name, "tesis": es_tesis(), "principal": PRINCIPAL}
+
+
+RE_BIB = re.compile(r"^\s*@(\w+)\s*[{(]\s*([^,\s]+)\s*,", re.M)
+RE_LABEL = re.compile(r"\\label\{([^}]+)\}")
+
+
+def _grupo(t, i):
+    """Lee un grupo {..} balanceado desde t[i] (tras espacios). -> (contenido, siguiente) o (None, i)."""
+    n = len(t)
+    while i < n and t[i] in " \t\n":
+        i += 1
+    if i >= n or t[i] != "{":
+        return None, i
+    nivel, j = 0, i
+    while j < n:
+        c = t[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "{":
+            nivel += 1
+        elif c == "}":
+            nivel -= 1
+            if nivel == 0:
+                return t[i + 1:j], j + 1
+        j += 1
+    return None, i
+
+
+def _opcional(t, i):
+    """Salta espacios y un [..] opcional. -> (contenido o None, siguiente)."""
+    n = len(t)
+    while i < n and t[i] in " \t\n":
+        i += 1
+    if i < n and t[i] == "[":
+        j = t.find("]", i)
+        if j != -1:
+            return t[i + 1:j], j + 1
+    return None, i
+
+
+RE_NEWCMD = re.compile(
+    r"\\(?:re)?newcommand\*?\s*(?:\{\s*(\\[A-Za-z@]+)\s*\}|(\\[A-Za-z@]+))")
+RE_NEWDOC = re.compile(
+    r"\\(?:New|Renew|Provide|Declare)DocumentCommand\s*(?:\{\s*(\\[A-Za-z@]+)\s*\}|(\\[A-Za-z@]+))")
+RE_NEWACR = re.compile(r"\\newacronym\b")
+RE_NEWGLS = re.compile(r"\\newglossaryentry\b")
+
+
+def extraer_macros(texto):
+    """Macros definidas en un .tex -> [{"nombre": "\\foo", "nargs": n}] ordenadas, sin duplicados."""
+    t = strip_comments(texto)
+    res = {}
+    for m in RE_NEWCMD.finditer(t):
+        nombre = m.group(1) or m.group(2)
+        arg, _ = _opcional(t, m.end())
+        res[nombre] = int(arg) if arg and arg.strip().isdigit() else 0
+    for m in RE_NEWDOC.finditer(t):
+        nombre = m.group(1) or m.group(2)
+        spec, _ = _grupo(t, m.end())
+        # Aproximacion: cada 'm' (fuera de llaves de valores por defecto) es obligatorio
+        sin_llaves = re.sub(r"\{[^{}]*\}", "", spec or "")
+        res[nombre] = sin_llaves.count("m")
+    return [{"nombre": k, "nargs": v} for k, v in sorted(res.items(), key=lambda kv: kv[0].lower())]
+
+
+def extraer_siglas(texto):
+    """Siglas/entradas de glosario -> [{"clave","corta","larga"}]."""
+    t = strip_comments(texto)
+    res = []
+    for m in RE_NEWACR.finditer(t):
+        _, i = _opcional(t, m.end())
+        clave, i = _grupo(t, i)
+        corta, i = _grupo(t, i)
+        larga, i = _grupo(t, i)
+        if clave is not None and corta is not None:
+            res.append({"clave": clave.strip(), "corta": corta.strip(),
+                        "larga": (larga or "").strip()})
+    for m in RE_NEWGLS.finditer(t):
+        clave, i = _grupo(t, m.end())
+        cuerpo, i = _grupo(t, i)
+        if clave is None:
+            continue
+        nm = re.search(r"\bname\s*=\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|([^,}]+))", cuerpo or "")
+        ds = re.search(r"\bdescription\s*=\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|([^,}]+))", cuerpo or "")
+        corta = ((nm.group(1) or nm.group(2)) if nm else clave).strip()
+        larga = ((ds.group(1) or ds.group(2)) if ds else "").strip()
+        res.append({"clave": clave.strip(), "corta": corta, "larga": larga})
+    vistos, out = set(), []
+    for r in res:
+        if r["clave"] not in vistos:
+            vistos.add(r["clave"])
+            out.append(r)
+    return sorted(out, key=lambda r: r["clave"].lower())
+
+
+def _leer(rel):
+    f = ROOT / rel
+    try:
+        return decode(f.read_bytes()) if f.is_file() else ""
+    except OSError:
+        return ""
+
+
+RE_ENTRADA = re.compile(r"^\s*@(\w+)\s*[{(]\s*([^,\s]+)\s*,", re.M)
+RE_CAMPO = re.compile(r",\s*(author|editor|title|year|date)\s*=\s*", re.I)
+RE_VALOR = re.compile(r'"((?:[^"{}]|\{[^{}]*\})*)"|([^,\s}]*)')
+
+
+def _apellido(autor):
+    return autor.split(",")[0].strip() if "," in autor else autor.split(" ")[-1]
+
+
+def describir_citas(texto):
+    """{clave: 'Autor et al. (2024). Título'}, para elegir una cita sin recordar la clave."""
+    res, ms = {}, list(RE_ENTRADA.finditer(texto))
+    for m, sig in zip(ms, [*ms[1:], None]):
+        cuerpo = texto[m.end() - 1:sig.start() if sig else len(texto)]
+        campos = {}
+        for c in RE_CAMPO.finditer(cuerpo):
+            if cuerpo[c.end():c.end() + 1] == "{":
+                v = _grupo(cuerpo, c.end())[0] or ""
+            else:
+                x = RE_VALOR.match(cuerpo, c.end())
+                v = x.group(1) or x.group(2) or ""
+            campos.setdefault(c.group(1).lower(), " ".join(re.sub(r"\\[A-Za-z]+\s*|\\.|[{}]", "", v).split()))
+        autores = re.split(r"\s+and\s+", campos.get("author") or campos.get("editor") or "")
+        quien = _apellido(autores[0])
+        if len(autores) == 2:
+            quien += " y " + _apellido(autores[1])
+        elif len(autores) > 2:
+            quien += " et al."
+        anio = re.search(r"\d{4}", campos.get("year") or campos.get("date") or "")
+        quien = (quien + (f" ({anio.group()})" if anio else "")).strip()
+        res[m.group(2)] = ". ".join(x for x in (quien, campos.get("title", "")) if x)[:160]
+    return res
+
+
+def api_completions():
+    cites, info = [], {}
+    tesis = es_tesis()
+    bibs = [ROOT / "bib" / "tesis.bib"] if tesis else [f for _, f in fuentes(".bib")]
+    for bib in (b for b in bibs if b.is_file()):
+        texto = decode(bib.read_bytes())
+        info.update(describir_citas(texto))
+        for tipo, clave in RE_BIB.findall(texto):
+            if tipo.lower() not in ("comment", "string", "preamble"):
+                cites.append(clave)
+    labels = set()
+    excl = {"build", "tools", ".git"}
+    for f in ROOT.rglob("*.tex"):
+        rel = f.relative_to(ROOT).parts
+        if rel[0] in excl:
+            continue
+        try:
+            labels.update(RE_LABEL.findall(strip_comments(decode(f.read_bytes()))))
+        except OSError:
+            pass
+    todo = "" if tesis else "\n".join(_leer(rel) for rel, _ in fuentes(".tex"))
+    return {"cites": sorted(set(cites)), "citas_info": {c: info.get(c, "") for c in cites}, "labels": sorted(labels),
+            "macros": extraer_macros(_leer("config/macros.tex") if tesis else todo),
+            "siglas": extraer_siglas(_leer("glosario/siglas.tex") if tesis else todo)}
+
+
+# ------------------------------------------------------------ busqueda, todos, palabras
+MAX_BUSQUEDA = 500
+MAX_SEG_RE = 3            # incluye arrancar el proceso
+MAX_LINEA = 200
+EXCL_TEX = {"build", "tools", ".git"}
+
+
+def tex_proyecto():
+    """Todos los .tex del proyecto (mismos excluidos que api_completions) -> [(rel, Path)] ordenado."""
+    res = []
+    for f in ROOT.rglob("*.tex"):
+        rel = f.relative_to(ROOT).parts
+        if rel[0] in EXCL_TEX:
+            continue
+        res.append((f.relative_to(ROOT).as_posix(), f))
+    return sorted(res, key=lambda x: x[0].lower())
+
+
+def buscar_en_texto(texto, patron, rel, res, limite=MAX_BUSQUEDA):
+    """Anade a res los resultados {fichero, linea, col, len, texto} de un texto. Col 1-based."""
+    for n, linea in enumerate(texto.split("\n"), 1):
+        for m in patron.finditer(linea):
+            if m.end() == m.start():
+                continue
+            res.append({"fichero": rel, "linea": n, "col": m.start() + 1,
+                        "len": m.end() - m.start(), "texto": linea[:MAX_LINEA]})
+            if len(res) >= limite:
+                return True
+    return False
+
+
+def api_search(q):
+    texto = q.get("q", [""])[0]
+    if not texto:
+        raise ApiError(400, "consulta vacia")
+    es_re = q.get("re", ["0"])[0] == "1"
+    mayus = q.get("mayus", ["0"])[0] == "1"
+    try:
+        patron = re.compile(texto if es_re else re.escape(texto), 0 if mayus else re.I)
+    except re.error as e:
+        raise ApiError(400, f"expresion regular no valida: {e}")
+    if es_re:   # una expresion costosa no se puede interrumpir dentro de este proceso
+        datos = {"patron": texto, "flags": int(patron.flags), "ficheros": [[r, str(x)] for r, x in tex_proyecto()]}
+        rc, out, err = run_proc([sys.executable, str(HERE / "buscar_re.py")], MAX_SEG_RE, input=json.dumps(datos),
+                                vincular=True)
+        if rc != 0:
+            raise ApiError(400, "La expresión regular tarda demasiado. Prueba con una más sencilla." if "TIMEOUT" in err
+                           else "La búsqueda falló: " + err.strip()[-300:])
+        return json.loads(out)
+    res = []
+    for rel, f in tex_proyecto():
+        try:
+            t = decode(f.read_bytes())
+        except OSError:
+            continue
+        if buscar_en_texto(t, patron, rel, res):
+            break
+    return res
+
+
+RE_TODO_CMD = re.compile(r"\\(?:todo|TODO)\b")
+RE_TODO_COM = re.compile(r"(?<!\\)%\s*(TODO|FIXME)\b[:\s-]*(.*)$", re.I)
+
+
+def _enmascarar_comentarios(t):
+    """Sustituye los comentarios por espacios (mismo largo): conserva lineas y posiciones."""
+    return RE_COMENT.sub(lambda m: " " * len(m.group(0)), t)
+
+
+def _opcional_balanceado(t, i):
+    """Salta espacios y un [..] opcional (admite llaves dentro). -> (contenido o None, siguiente)."""
+    n = len(t)
+    while i < n and t[i] in " \t\n":
+        i += 1
+    if i >= n or t[i] != "[":
+        return None, i
+    nivel, j = 0, i + 1
+    while j < n:
+        c = t[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "{":
+            nivel += 1
+        elif c == "}":
+            nivel -= 1
+        elif c == "]" and nivel <= 0:
+            return t[i + 1:j], j + 1
+        j += 1
+    return None, i
+
+
+def extraer_todos(texto, rel=""):
+    """\\todo[..]{..} (opciones y llaves anidadas) y % TODO / % FIXME -> [{fichero, linea, texto, inline}]."""
+    res = []
+    limpio = _enmascarar_comentarios(texto)
+    for m in RE_TODO_CMD.finditer(limpio):
+        opc, i = _opcional_balanceado(limpio, m.end())
+        cuerpo, _ = _grupo(limpio, i)
+        if cuerpo is None:
+            continue
+        cuerpo = " ".join(cuerpo.split())
+        if re.fullmatch(r"#\d", cuerpo):   # definicion de la macro, no un pendiente
+            continue
+        res.append({"fichero": rel, "linea": limpio.count("\n", 0, m.start()) + 1,
+                    "texto": cuerpo[:MAX_LINEA], "inline": bool(opc and "inline" in opc),
+                    "tipo": "todo"})
+    for n, linea in enumerate(texto.split("\n"), 1):
+        m = RE_TODO_COM.search(linea)
+        if m:
+            marca = m.group(1).upper()
+            resto = m.group(2).strip()
+            res.append({"fichero": rel, "linea": n,
+                        "texto": (resto if marca == "TODO" else f"FIXME: {resto}")[:MAX_LINEA],
+                        "inline": False, "tipo": "comentario"})
+    return sorted(res, key=lambda r: r["linea"])
+
+
+def api_todos():
+    res = []
+    for rel, f in tex_proyecto():
+        try:
+            res += extraer_todos(decode(f.read_bytes()), rel)
+        except OSError:
+            pass
+    return res
+
+
+def api_wordcount():
+    total, n = 0, 0
+    if es_tesis():
+        grupos = [sorted((ROOT / g).glob("*.tex")) for g in ("capitulos", "apendices", "frontmatter")]
+    else:
+        grupos = [[f for _, f in fuentes(".tex")]]
+    for grupo in grupos:
+        for f in grupo:
+            try:
+                total += contar(decode(f.read_bytes()))[0]
+                n += 1
+            except OSError:
+                pass
+    return {"palabras": total, "ficheros": n}
+
+
+# ------------------------------------------------------------ compilacion
+BUILD_LOCK = threading.Lock()
+
+
+class Compilacion:
+    """Proceso de la compilacion en curso, para poder cancelarla."""
+    proc = None
+    cancelada = False
+    lock = threading.Lock()
+
+    @classmethod
+    def empezar(cls):
+        with cls.lock:
+            cls.proc, cls.cancelada = None, False
+
+    @classmethod
+    def arrancada(cls, p):
+        with cls.lock:
+            cls.proc = p
+            ya = cls.cancelada
+        if ya:
+            kill_tree(p)
+
+    @classmethod
+    def cancelar(cls):
+        with cls.lock:
+            cls.cancelada = True
+            p = cls.proc
+        if p:
+            kill_tree(p)
+
+
+def api_build_cancel():
+    if not BUILD_LOCK.locked():
+        return {"ok": False}
+    Compilacion.cancelar()
+    return {"ok": True}
+
+
+def info_pdf():
+    """Datos del PDF que muestra el visor: {fecha, paginas, solo} o None si no hay ninguno."""
+    b = ROOT / "build"
+    if (b / "ultimo_ok.pdf").is_file():
+        try:
+            return json.loads((b / "ultimo_ok.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"fecha": None, "paginas": None, "solo": None}
+    if pdf_completo(b / "main.pdf"):
+        return {"fecha": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(mtime_of(b / "main.pdf"))),
+                "paginas": None, "solo": None}
+    return None
+
+
+def pdf_visible():
+    """Ultimo PDF completo: nunca el que deja a medias una compilacion fallida."""
+    b = ROOT / "build"
+    if (b / "ultimo_ok.pdf").is_file():
+        return b / "ultimo_ok.pdf"
+    if pdf_completo(b / "main.pdf"):
+        return b / "main.pdf"
+    raise ApiError(404, "no hay PDF compilado")
+
+
+def _synctex(*args):
+    """Bloques de resultados de la utilidad synctex -> [{campo: valor}]."""
+    rc, out, err = run_proc(["synctex", *args], 15)
+    if rc == -1:
+        raise ApiError(500, "No se pudo ejecutar synctex: " + (err.strip() or "sin detalles"))
+    res = []
+    for ln in out.splitlines():
+        k, sep, v = ln.partition(":")
+        if not sep:
+            continue
+        if k == "Output":
+            res.append({})
+        elif res:
+            res[-1].setdefault(k, v.strip())
+    return res
+
+
+def _param_num(q, nombre):
+    try:
+        n = float(q.get(nombre, [""])[0])
+    except ValueError:
+        n = -1.0
+    if not 0 <= n < 1e6:    # tambien descarta nan e inf
+        raise ApiError(400, f"parametro no valido: {nombre}")
+    return n
+
+
+def api_synctex_ver(q):
+    """Linea del codigo -> lugar del PDF: {pagina, h, v, W, H} en puntos desde arriba a la izquierda."""
+    full = safe_rel(q.get("path", [""])[0])
+    linea, col = int(_param_num(q, "linea")), int(_param_num(q, "col"))
+    pdf = pdf_visible()
+    datos = synctex.abrir(pdf)
+    if datos:
+        try:
+            largo = len(decode(full.read_bytes()).splitlines()[linea - 1])
+        except (OSError, IndexError):
+            largo = 0
+        r = datos.ver(full.resolve(), linea, min(1.0, col / largo) if largo else 0.0)
+        if r:
+            return r
+    for r in _synctex("view", "-i", f"{linea}:{col}:{full.as_posix()}", "-o", str(pdf)):
+        try:
+            return {"pagina": int(r["Page"]), **{k: float(r[k]) for k in ("h", "v", "W", "H")}}
+        except (KeyError, ValueError):
+            continue
+    solo = (info_pdf() or {}).get("solo")
+    raise ApiError(404, "Esta línea no aparece en el PDF que se muestra"
+                   + (f", que solo contiene {solo}." if solo else ". Puede que falte compilar."))
+
+
+def api_synctex_editar(q):
+    """Punto del PDF -> {fichero, linea} del codigo."""
+    pag, x, y = int(_param_num(q, "pagina")), _param_num(q, "x"), _param_num(q, "y")
+    generado = False
+    pdf = pdf_visible()
+    datos = synctex.abrir(pdf)
+    directo = datos.editar(pag, x, y) if datos else None
+    for r in [{"Input": directo[0], "Line": directo[1]}] if directo else \
+            _synctex("edit", "-o", f"{pag}:{x:.2f}:{y:.2f}:{pdf}"):
+        try:
+            rel = rel_of(Path(r["Input"]).resolve())
+            linea = int(r["Line"])
+        except (KeyError, ValueError, OSError):   # ValueError: fuera de la tesis (un paquete)
+            continue
+        if rel.startswith("build/"):
+            generado = True
+        elif (ROOT / rel).is_file():
+            return {"fichero": rel, "linea": max(1, linea)}
+    raise ApiError(404, "Esa zona la genera LaTeX (índice, bibliografía o siglas): no tiene una línea propia."
+                   if generado else "No se encuentra el código de ese punto del PDF.")
+
+
+def ubicar(claves, comandos, mensaje):
+    """Claves indefinidas -> [{fichero, linea, mensaje}], una por cada uso en los .tex."""
+    res = []
+    for clave in claves:
+        rx = re.compile(r"\\(?:" + comandos + r")\*?(?:\s*\[[^\]]*\]){0,2}\s*\{[^}]*(?<![^{,\s])"
+                        + re.escape(clave) + r"(?![^},\s])")
+        usos = []
+        for rel, f in tex_proyecto():
+            try:
+                t = _enmascarar_comentarios(decode(f.read_bytes()))
+            except OSError:
+                continue
+            usos += [{"fichero": rel, "linea": t.count("\n", 0, m.end()) + 1,
+                      "mensaje": mensaje.format(clave)} for m in rx.finditer(t)]
+        res += usos or [{"fichero": "", "linea": 0, "mensaje": mensaje.format(clave)}]
+    return res
+
+
+def api_build(body):
+    only = body.get("only")
+    if only:
+        full = safe_rel(str(only) + ".tex")
+        r = rel_of(full)
+        if not (r.startswith("capitulos/") or r.startswith("apendices/")) or not full.is_file():
+            raise ApiError(400, "solo se puede compilar un capitulo o apendice existente")
+        only = r[:-4]
+    if not BUILD_LOCK.acquire(blocking=False):
+        raise ApiError(409, "Ya hay una compilación en curso")
+    try:
+        Compilacion.empezar()
+        status_f = ROOT / "build" / "status.json"
+        try:
+            status_f.unlink()
+        except OSError:
+            pass
+        args = ["--json"] + (["--only", only] if only else []) + (["--fresh"] if body.get("limpiar") is True else [])
+        args += ["--sin-imagenes"] if body.get("sin_imagenes") is True else []
+        rc, out, err = py_tool("build.py", *args, timeout=900, al_arrancar=Compilacion.arrancada)
+        if Compilacion.cancelada:
+            return {"ok": False, "cancelado": True, "errores": [], "solo": only, "pdf": info_pdf()}
+        try:
+            res = json.loads(status_f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            try:
+                res = json.loads(out)   # p. ej. otra compilacion lanzada desde la consola
+            except ValueError:
+                res = {"ok": False, "errores": [{"fichero": "", "linea": 0,
+                                                "mensaje": (err or out)[-1500:] or "build.py no dio resultado"}]}
+        res["citas_indefinidas"] = ubicar(res.get("citas_indefinidas") or [], r"[A-Za-z]*[cC]ite[A-Za-z]*",
+                                          "La cita '{}' no está en el .bib")
+        res["refs_indefinidas"] = ubicar(res.get("refs_indefinidas") or [], r"[A-Za-z]*ref(?:range)?",
+                                         "La referencia '{}' no tiene \\label")
+        res["solo"] = only
+        res["pdf"] = info_pdf()
+        return res
+    finally:
+        BUILD_LOCK.release()
+
+
+def api_word():
+    """Exporta a build/tesis.docx con los numeros de la ultima compilacion. -> {ok, avisos, fichero}"""
+    if not BUILD_LOCK.acquire(blocking=False):
+        raise ApiError(409, "Hay una compilación en curso")
+    try:
+        Compilacion.empezar()
+        rc, out, err = py_tool("exportar_word.py", "--json", timeout=600, al_arrancar=Compilacion.arrancada)
+        if Compilacion.cancelada:
+            return {"ok": False, "cancelado": True, "avisos": []}
+        try:
+            return json.loads(out)
+        except ValueError:
+            return {"ok": False, "avisos": [], "error": (err or out).strip()[-1000:] or "exportar_word.py no dio resultado"}
+    finally:
+        BUILD_LOCK.release()
+
+
+def word_exportado():
+    f = ROOT / "build" / "tesis.docx"
+    if not f.is_file():
+        raise ApiError(404, "todavía no se ha exportado a Word")
+    return f.read_bytes()
+
+
+# ------------------------------------------------------------ configuracion
+def leer_config():
+    try:
+        return json.loads(CONFIG.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+CONFIG_LOCK = threading.Lock()
+
+
+@contextmanager
+def editar_config():
+    """Lee config.json, deja cambiarlo y lo guarda. Si algo falla dentro, no se guarda nada."""
+    with CONFIG_LOCK:
+        cfg = leer_config()
+        try:
+            yield cfg
+        except proyectos.Fallo as e:
+            raise ApiError(409 if e.extra else 400, str(e), **e.extra)
+        write_atomic(CONFIG, json.dumps(cfg, ensure_ascii=False, indent=2).encode("utf-8"))
+
+
+# ------------------------------------------------------------ proyectos
+_uso = threading.Condition()
+_en_uso = 0
+
+
+@contextmanager
+def usar_proyecto(cliente):
+    """Cada peticion dice para que proyecto es: una pestana antigua no puede escribir en otro.
+    Mientras dura, el proyecto no cambia."""
+    global _en_uso
+    with _uso:
+        if not ABIERTO:
+            raise ApiError(412, "No hay ningún proyecto abierto. Recarga la página", sin_proyecto=True)
+        if cliente != ident(ROOT):
+            raise ApiError(412, "Se ha abierto otro proyecto en otra pestaña. Aquí ya no se puede guardar ni compilar: "
+                           "recarga la página", otro_proyecto=True)
+        _en_uso += 1
+    try:
+        yield
+    finally:
+        with _uso:
+            _en_uso -= 1
+            _uso.notify_all()
+
+
+def api_inicio():
+    cfg = leer_config()
+    rec = [{"ruta": r["ruta"], "nombre": Path(r["ruta"]).name, "existe": Path(r["ruta"]).is_dir()}
+           for r in proyectos.recientes(cfg)]
+    return {"actual": {"id": ident(ROOT), "nombre": ROOT.name, "ruta": str(ROOT)} if ABIERTO else None,
+            "recientes": rec, "plantillas": proyectos.plantillas(cfg), "destino": str(proyectos.DESTINO)}
+
+
+def abrir_proyecto(carpeta, principal):
+    global ROOT, PRINCIPAL, ABIERTO
+    with _uso:
+        if not (ABIERTO and ROOT == carpeta and PRINCIPAL == principal):
+            if BUILD_LOCK.locked():
+                raise ApiError(409, "Hay una compilación en curso. Espera a que termine o cancélala.")
+            if not _uso.wait_for(lambda: _en_uso == 0, 5):
+                raise ApiError(409, "Hay una operación en marcha en el proyecto abierto. Espera a que termine.")
+            ROOT, PRINCIPAL, ABIERTO = carpeta, principal, True
+    return {"ok": True, "id": ident(carpeta)}
+
+
+def api_proyecto_abrir(b):
+    cfg = leer_config()
+    previo = next((r.get("principal") for r in proyectos.recientes(cfg)
+                   if proyectos.misma(r["ruta"], str(b.get("ruta")))), None)
+    try:
+        carpeta, principal = proyectos.validar(b.get("ruta"), b.get("principal") or previo)
+    except proyectos.Fallo as e:
+        raise ApiError(409 if e.extra else 400, str(e), **e.extra)
+    res = abrir_proyecto(carpeta, principal)
+    with editar_config() as cfg:
+        proyectos.apuntar(cfg, carpeta, principal)
+    return res
+
+
+def api_proyecto_nuevo(b):
+    if BUILD_LOCK.locked():
+        raise ApiError(409, "Hay una compilación en curso. Espera a que termine o cancélala.")
+    with editar_config() as cfg:
+        carpeta, principal = proyectos.crear(cfg, b.get("nombre"), b.get("plantilla"))
+        proyectos.apuntar(cfg, carpeta, principal)
+    return abrir_proyecto(carpeta, principal)
+
+
+def api_proyecto_olvidar(b):
+    with editar_config() as cfg:
+        proyectos.olvidar(cfg, str(b.get("ruta")))
+    return api_inicio()
+
+
+def api_plantilla(b):
+    """accion: anadir (ruta, principal) | quitar (id) | predeterminada (id). Nunca toca la carpeta."""
+    with editar_config() as cfg:
+        if b.get("accion") == "anadir":
+            proyectos.anadir_plantilla(cfg, b.get("ruta"), b.get("principal"))
+        elif b.get("accion") == "quitar":
+            proyectos.quitar_plantilla(cfg, b.get("id"))
+        elif b.get("accion") == "predeterminada":
+            cfg["plantilla_predeterminada"] = b.get("id")
+        else:
+            raise ApiError(400, "acción no válida")
+    return api_inicio()
+
+
+_selector = threading.Lock()
+
+
+def api_elegir_carpeta():
+    """Ventana de Windows para elegir carpeta: el navegador no puede dar rutas completas."""
+    if not _selector.acquire(blocking=False):
+        raise ApiError(409, "Ya hay una ventana abierta para elegir carpeta.")
+    try:
+        rc, out, err = run_proc(proyectos.orden_selector(), 600, cwd=APP, vincular=True)
+        if rc != 0:
+            raise ApiError(500, "No se pudo abrir la ventana. Escribe la ruta a mano.")
+        return {"ruta": os.path.normpath(out.strip()) if out.strip() else None}
+    finally:
+        _selector.release()
+
+
+# ------------------------------------------------------------ endpoints
+def api_file_get(q):
+    full = safe_rel(q.get("path", [""])[0])
+    if not full.is_file():
+        raise ApiError(404, "no existe")
+    raw = full.read_bytes()
+    texto, utf8 = decode_editable(raw)
+    return {"path": rel_of(full), "text": texto, "hash": sha(raw), "utf8": utf8,
+            "mtime": mtime_of(full), "eol": "crlf" if detect_eol(raw) == "\r\n" else "lf"}
+
+
+def api_filestat(q):
+    full = safe_rel(q.get("path", [""])[0])
+    if not full.is_file():
+        raise ApiError(404, "no existe")
+    return {"hash": sha(full.read_bytes()), "mtime": mtime_of(full)}
+
+
+FILE_LOCK = threading.Lock()   # comprobar el hash y escribir debe ser una sola operacion
+
+
+def _ruta_editable(b):
+    full = safe_rel(b.get("path"))
+    if full.suffix.lower() not in (".tex", ".bib"):
+        raise ApiError(400, "solo se pueden guardar ficheros .tex y .bib")
+    text = b.get("text")
+    if not isinstance(text, str):
+        raise ApiError(400, "falta text")
+    return full, text.replace("\r\n", "\n")
+
+
+def api_file_post(b):
+    """Guarda. 409 si el disco cambio o el fichero desaparecio; 415 si no es UTF-8.
+    force: sobrescribe (antes copia lo que hay en disco). convertir: acepta pasar a UTF-8."""
+    full, text = _ruta_editable(b)
+    force = b.get("force") is True
+    with FILE_LOCK:
+        if not full.is_file():
+            if b.get("base_hash") and not force:
+                return 409, {"conflict": True, "borrado": True}
+            data = text.encode("utf-8")
+        else:
+            raw = full.read_bytes()
+            data = codificar(text, raw)
+            if raw == data:   # p. ej. un guardado anterior cuya respuesta se perdio
+                return 200, {"hash": sha(data), "mtime": mtime_of(full)}
+            disco, utf8 = decode_editable(raw)
+            h = sha(raw)
+            cambiado = h != b.get("base_hash")
+            if cambiado and not force:
+                return 409, {"conflict": True, "hash": h, "diff": diferencias(disco, text)}
+            if not utf8 and not force and b.get("convertir") is not True:
+                raise ApiError(415, "el fichero no está en UTF-8", no_utf8=True)
+            if cambiado or not utf8:
+                respaldar(rel_of(full), raw)
+            copia_automatica(rel_of(full), raw)
+        write_atomic(full, data)
+        return 200, {"hash": sha(data), "mtime": mtime_of(full)}
+
+
+def api_historial(q):
+    full = safe_rel(q.get("path", [""])[0])
+    return {"entradas": historial.listar(ROOT, copias_proyecto(), rel_of(full))}
+
+
+def api_historial_ver(q):
+    """Texto de una version y sus diferencias con lo que hay en disco."""
+    full = safe_rel(q.get("path", [""])[0])
+    raw = historial.contenido(ROOT, copias_proyecto(), rel_of(full), q.get("id", [""])[0])
+    if raw is None:
+        raise ApiError(404, "esa versión ya no está")
+    texto = decode_editable(raw)[0]
+    filas, recortado = historial.comparar(texto, decode_editable(full.read_bytes())[0] if full.is_file() else "")
+    return {"texto": texto, "filas": filas, "recortado": recortado}
+
+
+def api_copia(b):
+    """Copia de lo que hay en disco, antes de restaurar otra version."""
+    full = safe_rel(b.get("path"))
+    if not full.is_file():
+        raise ApiError(404, "no existe")
+    if not copia_automatica(rel_of(full), full.read_bytes(), forzar=True):
+        raise ApiError(500, "no se pudo guardar una copia")
+    return {"ok": True}
+
+
+def _estructura(cambio):
+    """Ejecuta un cambio de capitulos.py sin guardados ni compilaciones a la vez."""
+    if not BUILD_LOCK.acquire(blocking=False):
+        raise ApiError(409, "Hay una compilación en curso. Espera a que termine.")
+    try:
+        with FILE_LOCK:
+            return cambio()
+    except capitulos.Fallo as e:
+        raise ApiError(400, str(e))
+    except OSError as e:
+        raise ApiError(500, f"No se pudo hacer el cambio: {e}")
+    finally:
+        BUILD_LOCK.release()
+
+
+def _escribir_con_copia(fich, data):
+    copia_automatica(rel_of(fich), fich.read_bytes(), forzar=True)
+    write_atomic(fich, data)
+
+
+def api_fichero_nuevo(b):
+    if not es_tesis():
+        return {"path": _estructura(lambda: capitulos.crear_fichero(
+            ROOT, PRINCIPAL, b.get("ruta"), b.get("incluir") is True, _escribir_con_copia))}
+    etiquetas = {e for _, x in tex_proyecto() for e in RE_LABEL.findall(strip_comments(decode(x.read_bytes())))}
+    return {"path": _estructura(lambda: capitulos.crear_capitulo(
+        ROOT, PRINCIPAL, b.get("titulo"), b.get("apendice") is True, etiquetas, _escribir_con_copia))}
+
+
+def renombrable(rel):
+    """En la tesis, capitulos y apendices: el resto tiene nombres que usan las herramientas."""
+    if es_tesis():
+        return rel.startswith(("capitulos/", "apendices/")) and rel.endswith(".tex")
+    return rel.endswith(".tex") and rel != PRINCIPAL
+
+
+def api_renombrar(b):
+    full = safe_rel(b.get("path"))
+    rel = rel_of(full)
+    if not full.is_file() or not renombrable(rel):
+        raise ApiError(400, "ese fichero no se puede renombrar desde aquí")
+    nuevo, cambiados = _estructura(lambda: capitulos.renombrar(
+        ROOT, rel, b.get("nuevo"), tex_proyecto(), _escribir_con_copia))
+    antes, ahora = (historial.carpeta(copias_proyecto(), x) for x in (rel, nuevo))
+    try:   # sus copias le siguen
+        if antes.is_dir() and not ahora.exists():
+            antes.rename(ahora)
+    except OSError:
+        pass
+    return {"path": nuevo, "cambiados": cambiados}
+
+
+def zip_proyecto():
+    """Fuentes del proyecto, sin build/, historial ni la app."""
+    try:
+        lista = proyectos.a_copiar(ROOT)
+    except proyectos.Fallo:
+        raise ApiError(413, "El proyecto es demasiado grande para un ZIP (máximo: 5000 ficheros y 500 MB).")
+    s = io.BytesIO()
+    with zipfile.ZipFile(s, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
+        for rel in lista:
+            z.write(ROOT / rel, f"{ROOT.name}/{rel.as_posix()}")
+    return s.getvalue()
+
+
+def api_respaldo(b):
+    """Copia del texto del editor antes de descartarlo."""
+    full, text = _ruta_editable(b)
+    return {"ok": True, "fichero": respaldar(rel_of(full), text.encode("utf-8"))}
+
+
+def api_check_refs():
+    rc, out, err = py_tool("check_refs.py", "--json", timeout=120)
+    try:
+        return json.loads(out)
+    except ValueError:
+        return {"ok": False, "problemas": [{"fichero": "", "linea": 0,
+                                           "mensaje": (err or out)[-1000:]}]}
+
+
+def api_sumatra():
+    pdf = ROOT / "build" / "main.pdf"
+    if not pdf_completo(pdf) and not BUILD_LOCK.locked():
+        copiar(pdf_visible(), pdf)   # compilacion interrumpida: recupera el ultimo completo
+    if not pdf.is_file():
+        raise ApiError(404, "no hay PDF compilado")
+    subprocess.Popen([SUMATRA, "-reuse-instance", str(pdf)], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=DETACHED | NEW_GROUP, close_fds=True)
+    return {"ok": True}
+
+
+def api_config_post(b):
+    p = b.get("python_figuras")
+    if not isinstance(p, str) or not Path(p).is_file():
+        raise ApiError(400, "el fichero del intérprete no existe")
+    with editar_config() as cfg:
+        cfg["python_figuras"] = p
+    return {"python_figuras": p}
+
+
+def subcarpeta(cap):
+    """'03' -> 'cap03/'. Fuera de la tesis el capitulo es opcional."""
+    if cap == "" and not es_tesis():
+        return ""
+    if not re.fullmatch(r"\d{2}", cap):
+        raise ApiError(400, "capítulo debe ser NN (dos dígitos)")
+    return f"cap{cap}/"
+
+
+def api_table(b):
+    origen = b.get("origen")
+    sub, nombre = subcarpeta(str(b.get("capitulo", ""))), str(b.get("nombre", ""))
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", nombre):
+        raise ApiError(400, "nombre solo admite letras, números, _ y -")
+    if not isinstance(origen, str) or not os.path.isabs(origen) or not Path(origen).is_file() \
+            or Path(origen).suffix.lower() not in (".csv", ".xlsx"):
+        raise ApiError(400, "origen debe ser la ruta absoluta de un .csv o .xlsx existente")
+    rel = f"tablas/{sub}{nombre}.tex"
+    out = ROOT / rel
+    if out.exists():
+        raise ApiError(409, f"ya existe {rel}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    args = [origen, "-o", out]
+    if b.get("label"):
+        args += ["--label", b["label"]]
+    if b.get("decimales") is not None:
+        try:
+            args += ["--decimales", int(b["decimales"])]
+        except (TypeError, ValueError):
+            raise ApiError(400, "decimales no válido")
+    if b.get("siunitx"):
+        args.append("--siunitx")
+    rc, so, se = py_tool("csv2booktabs.py", *args, timeout=120)
+    if rc != 0 or not out.is_file():
+        raise ApiError(500, (se or so)[-1000:] or "csv2booktabs falló")
+    return {"insertar": f"\\input{{tablas/{sub}{nombre}}}", "fichero": rel}
+
+
+def api_figure(b):
+    sub, nombre = subcarpeta(str(b.get("capitulo", ""))), str(b.get("nombre", ""))
+    script = b.get("script")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", nombre):
+        raise ApiError(400, "nombre solo admite letras, números, _ y -")
+    if not isinstance(script, str) or not os.path.isabs(script) or not Path(script).is_file() \
+            or Path(script).suffix.lower() != ".py":
+        raise ApiError(400, "script debe ser la ruta absoluta de un .py existente")
+    py = leer_config().get("python_figuras")
+    if not py or not Path(py).is_file():
+        raise ApiError(428, "falta python_figuras", necesita_config=True)
+    rel = f"figuras/{sub}{nombre}.pdf"
+    out = ROOT / rel
+    if out.exists() and b.get("sobrescribir") is not True:
+        raise ApiError(409, f"Ya existe {rel}", existe=True, fichero=rel)
+    # En una carpeta temporal: si el script falla, la figura anterior sigue intacta
+    with tempfile.TemporaryDirectory(prefix="figura_", ignore_cleanup_errors=True) as tmp:
+        pdf = Path(tmp) / f"{nombre}.pdf"
+        env = dict(ENV, FIGURA_SALIDA=str(pdf))
+        rc, so, se = run_proc([py, script, str(pdf)], 300, cwd=Path(script).parent, env=env, vincular=True)
+        salida = (so + se)[-2000:]
+        if rc != 0 or not pdf.is_file():
+            raise ApiError(500, f"el script falló (código {rc})" if rc else "el script no generó el PDF",
+                           salida=salida, stdout=so[-2000:], stderr=se[-2000:])
+        write_atomic(out, pdf.read_bytes())
+    ref = f"{sub}{nombre}" if es_tesis() else rel[:-4]   # la tesis tiene \\graphicspath{{figuras/}}
+    ins = (f"\\begin{{figure}}[htbp]\n  \\centering\n"
+           f"  \\includegraphics[width=\\linewidth]{{{ref}}}\n"
+           f"  \\caption{{PLACEHOLDER}}\\label{{fig:{nombre}}}\n\\end{{figure}}\n")
+    return {"insertar": ins, "fichero": rel, "salida": salida}
+
+
+# ------------------------------------------------------------ figuras y tablas (explorador)
+RECURSO_DIRS = ("figuras", "tablas")
+EXT_IMG = {".png", ".jpg", ".jpeg"}
+EXT_REF = EXT_IMG | {".pdf", ".tex", ".svg", ".csv"}
+MIME_RECURSO = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".pdf": "application/pdf",
+    ".tex": "text/plain; charset=utf-8", ".csv": "text/plain; charset=utf-8",
+    ".svg": "text/plain; charset=utf-8",   # nunca image/svg+xml: no se ejecuta como documento
+}
+PNG_FIRMA = b"\x89PNG\r\n\x1a\n"
+RE_ENTORNO = re.compile(r"\\begin\{(figure|table)(\*?)\}(.*?)\\end\{\1\2\}", re.S)
+RE_FLOTANTE = re.compile(r"\\begin\{(?:table|figure|longtable|sidewaystable|sidewaysfigure)\*?\}")
+RE_INCLUDEG = re.compile(r"\\includegraphics\*?\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}")
+RE_INPUT = re.compile(r"\\input\s*\{([^}]+)\}")
+
+
+def _clave_ref(ref, defecto):
+    """Referencia de un .tex -> (carpeta base, ruta sin extension en minusculas) o None."""
+    s = ref.strip().replace("\\", "/")
+    while s.startswith("./"):
+        s = s[2:]
+    partes = [x for x in s.split("/") if x]
+    if partes and partes[0].lower() in RECURSO_DIRS:
+        base, partes = partes[0].lower(), partes[1:]
+    else:
+        base = defecto
+    if not partes:
+        return None
+    nombre = "/".join(partes)
+    ext = PurePosixPath(nombre).suffix.lower()
+    if ext in EXT_REF:
+        nombre = nombre[:-len(ext)]
+    return base, nombre.lower()
+
+
+def indice_referencias():
+    """(base, clave) -> {"etiquetas": [...], "usados": n}: labels del mismo entorno
+    figure/table que un \\includegraphics / \\input, y n.o de .tex que lo referencian."""
+    idx = {}
+    for _rel, f in tex_proyecto():
+        try:
+            t = strip_comments(decode(f.read_bytes()))
+        except OSError:
+            continue
+        spans = [(m.start(), m.end(), m.group(0)) for m in RE_ENTORNO.finditer(t)]
+        vistos = set()
+        for rx, defecto in ((RE_INCLUDEG, "figuras"), (RE_INPUT, "tablas")):
+            for m in rx.finditer(t):
+                k = _clave_ref(m.group(1), defecto)
+                if not k:
+                    continue
+                e = idx.setdefault(k, {"etiquetas": [], "usados": 0})
+                if k not in vistos:
+                    vistos.add(k)
+                    e["usados"] += 1
+                for a, b, txt in spans:
+                    if a <= m.start() < b:
+                        for lab in RE_LABEL.findall(txt):
+                            if lab not in e["etiquetas"]:
+                                e["etiquetas"].append(lab)
+                        break
+    return idx
+
+
+def plantillas_recurso(rel):
+    """Fragmentos LaTeX para un recurso: insertar, entorno (caption vacio) y etiqueta sugerida."""
+    p = PurePosixPath(rel)
+    ext = p.suffix.lower()
+    tabla = p.parts[0] == "tablas"
+    completo = ext == ".tex" and RE_FLOTANTE.search(strip_comments(_leer(rel)))   # ya trae su table: no se anida
+    sug = ("tab:" if tabla else "fig:") + (re.sub(r"[^A-Za-z0-9]+", "_", p.stem).strip("_") or "recurso")
+    ref = rel[:-len(ext)] if ext else rel
+    if ext in EXT_IMG or ext == ".pdf":
+        linea = f"\\includegraphics[width=\\linewidth]{{{ref}}}"
+    elif ext == ".tex":
+        linea = f"\\input{{{ref}}}"
+    else:
+        return {"insertar": None, "entorno": None, "etiqueta_sugerida": sug}
+    if completo:
+        entorno = None
+    elif tabla:
+        entorno = (f"\\begin{{table}}[htbp]\n  \\centering\n  \\caption{{}}\n"
+                   f"  \\label{{{sug}}}\n  {linea}\n\\end{{table}}\n")
+    else:
+        entorno = (f"\\begin{{figure}}[htbp]\n  \\centering\n  {linea}\n"
+                   f"  \\caption{{}}\n  \\label{{{sug}}}\n\\end{{figure}}\n")
+    return {"insertar": linea, "entorno": entorno, "etiqueta_sugerida": sug}
+
+
+def api_recursos():
+    idx = indice_referencias()
+    res = []
+    for d in RECURSO_DIRS:
+        base = ROOT / d
+        if not base.is_dir():
+            continue
+        for f in base.rglob("*"):
+            try:
+                partes = f.relative_to(ROOT).parts
+                if not f.is_file() or any(x.startswith(".") for x in partes):
+                    continue
+                st = f.stat()
+            except OSError:
+                continue
+            rel = "/".join(partes)
+            ext = f.suffix.lower()
+            clave = "/".join(partes[1:])
+            if ext in EXT_REF:
+                clave = clave[:-len(ext)]
+            info = idx.get((partes[0], clave.lower()), {"etiquetas": [], "usados": 0})
+            res.append({"ruta": rel, "carpeta": "/".join(partes[:-1]), "nombre": f.stem,
+                        "ext": ext.lstrip("."), "bytes": st.st_size, "mtime": st.st_mtime,
+                        "etiquetas": list(info["etiquetas"]), "usados": info["usados"],
+                        **plantillas_recurso(rel)})
+    return sorted(res, key=lambda r: (r["carpeta"].lower(), r["nombre"].lower(), r["ext"]))
+
+
+def recurso_bytes(q):
+    """GET /api/recurso?path=: solo bajo figuras/ o tablas/. -> (bytes, content-type)."""
+    full = safe_rel(q.get("path", [""])[0])
+    try:
+        partes = full.relative_to(ROOT).parts
+    except ValueError:
+        raise ApiError(400, "ruta fuera de la tesis")
+    if not partes or partes[0] not in RECURSO_DIRS:
+        raise ApiError(403, "solo se sirven ficheros de figuras/ y tablas/")
+    try:
+        full.relative_to((ROOT / partes[0]).resolve())
+    except ValueError:
+        raise ApiError(403, "ruta fuera de figuras/ y tablas/")
+    ctype = MIME_RECURSO.get(full.suffix.lower())
+    if ctype is None:
+        raise ApiError(415, "tipo de fichero no servido")
+    if not full.is_file():
+        raise ApiError(404, "no existe")
+    return full.read_bytes(), ctype
+
+
+def api_import_png(b):
+    carpeta, nombre, datos = b.get("carpeta"), b.get("nombre"), b.get("datos_b64")
+    if not isinstance(carpeta, str) or not (re.fullmatch(r"cap\d{2}", carpeta) or carpeta == "" and not es_tesis()):
+        raise ApiError(400, "carpeta debe ser capNN (dos dígitos)")
+    if isinstance(nombre, str) and nombre.lower().endswith(".png"):
+        nombre = nombre[:-4]
+    if not isinstance(nombre, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", nombre):
+        raise ApiError(400, "nombre solo admite letras, números, _ y -")
+    if not isinstance(datos, str) or not datos:
+        raise ApiError(400, "faltan datos_b64")
+    if len(datos) > MAX_PNG * 4 // 3 + 16:
+        raise ApiError(413, "el PNG supera 20 MB")
+    try:
+        raw = base64.b64decode(datos, validate=True)
+    except (ValueError, binascii.Error):
+        raise ApiError(400, "datos_b64 no es base64 válido")
+    if len(raw) > MAX_PNG:
+        raise ApiError(413, "el PNG supera 20 MB")
+    if not raw.startswith(PNG_FIRMA):
+        raise ApiError(400, "el fichero no es un PNG válido (firma incorrecta)")
+    rel = f"figuras/{carpeta}/{nombre}.png" if carpeta else f"figuras/{nombre}.png"
+    dest = ROOT / rel
+    if dest.is_dir():
+        raise ApiError(400, "el destino es una carpeta")
+    existe = dest.exists()
+    if existe and b.get("sobrescribir") is not True:
+        raise ApiError(409, f"Ya existe {rel}", existe=True, fichero=rel)
+    write_atomic(dest, raw)
+    return (200 if existe else 201), {"ok": True, "fichero": rel, "bytes": len(raw),
+                                      "sobrescrito": existe, **plantillas_recurso(rel)}
+
+
+GIT_TESIS = ("capitulos/", "apendices/", "frontmatter/", "bib/", "glosario/", "figuras/",
+             "tablas/", "config/")
+GIT_ENV = dict(ENV, GIT_LITERAL_PATHSPECS="1")   # un nombre con * o [ no es un patron
+
+
+def git_tesis(*args, rutas=None):
+    """git en la tesis (ROOT se lee en cada llamada). rutas: se pasan por stdin, separadas por NUL."""
+    if rutas is None:
+        return run_proc(["git", *args], 60, cwd=ROOT)
+    return run_proc(["git", *args, "--pathspec-from-file=-", "--pathspec-file-nul"], 60,
+                    cwd=ROOT, env=GIT_ENV, input="\0".join(rutas))
+
+
+def leer_estado_git(salida):
+    """`git status --porcelain=v1 -z` -> [{ruta, estado, tesis, origen?}]."""
+    res, partes, i = [], salida.split("\0"), 0
+    propia = es_tesis()
+    while i < len(partes):
+        e = partes[i]
+        i += 1
+        if len(e) < 4:
+            continue
+        xy, ruta = e[:2], e[3:]
+        it = {"ruta": ruta, "tesis": not propia or ruta == "main.tex" or ruta.startswith(GIT_TESIS)}
+        if "R" in xy or "C" in xy:
+            it["origen"] = partes[i]
+            i += 1
+        it["estado"] = ("nuevo" if xy == "??" else "renombrado" if "R" in xy else
+                        "borrado" if "D" in xy else "nuevo" if "A" in xy else "modificado")
+        it["sin_seguimiento"] = xy == "??"
+        res.append(it)
+    return sorted(res, key=lambda x: (not x["tesis"], x["ruta"].lower()))
+
+
+def api_git_iniciar():
+    """Historial de versiones para un proyecto que no lo tiene."""
+    if git_tesis("rev-parse", "--show-prefix")[0] == 0:
+        raise ApiError(409, "Este proyecto ya tiene historial.")
+    rc, out, err = git_tesis("init", "-q")
+    if rc != 0:
+        raise ApiError(500, "git: " + (err or out).strip()[-1000:])
+    return {"ok": True}
+
+
+def api_git_cambios():
+    rc, out, err = run_proc(["git", "rev-parse", "--show-prefix"], 60, env=dict(ENV, LC_ALL="C"))
+    if rc != 0 and "not a git repository" in err:
+        return {"sin_git": True, "cambios": []}
+    if rc == 0 and out.strip():
+        raise ApiError(409, "La carpeta del proyecto está dentro de otro repositorio de git. Guarda las versiones desde allí.")
+    rc, out, err = git_tesis("status", "--porcelain=v1", "-z", "-uall")
+    if rc != 0:
+        raise ApiError(500, "git: " + (err or out).strip()[-1000:])
+    cambios = leer_estado_git(out)
+    for c in cambios:
+        try:
+            c["bytes"] = (ROOT / c["ruta"]).stat().st_size
+        except OSError:
+            c["bytes"] = None
+    return {"cambios": cambios}
+
+
+def api_git_commit(b):
+    """Commit solo de las rutas elegidas; lo demas (incluido lo ya preparado) queda como estaba."""
+    msg = (b.get("mensaje") or "").strip()
+    if not msg:
+        raise ApiError(400, "mensaje vacío")
+    rutas = b.get("rutas")
+    if not isinstance(rutas, list) or not rutas or not all(isinstance(r, str) for r in rutas):
+        raise ApiError(400, "elige al menos un fichero")
+    actuales = {c["ruta"]: c for c in api_git_cambios()["cambios"]}
+    ajenas = [r for r in rutas if r not in actuales]
+    if ajenas:
+        raise ApiError(409, "la lista de cambios ya no es la misma; vuelve a abrir el diálogo: "
+                       + ", ".join(ajenas[:5]))
+    todas = list(rutas) + [actuales[r]["origen"] for r in rutas
+                           if actuales[r]["estado"] == "renombrado" and actuales[r].get("origen")]
+    nuevas = [r for r in rutas if actuales[r]["sin_seguimiento"]]
+    if nuevas:
+        rc, o, e = git_tesis("add", "-N", rutas=nuevas)
+        if rc != 0:
+            return {"ok": False, "salida": (o + e)[-2000:]}
+    rc, o, e = git_tesis("commit", "--only", "-m", msg, rutas=todas)
+    if rc != 0 and nuevas:   # deja los ficheros nuevos como estaban: sin seguimiento
+        git_tesis("reset", "-q", rutas=nuevas)
+    return {"ok": rc == 0, "salida": (o + e)[-2000:]}
+
+
+# ------------------------------------------------------------ HTTP
+SIN_PROYECTO = {"/api/inicio", "/api/config", "/api/proyecto_abrir", "/api/proyecto_nuevo", "/api/proyecto_olvidar",
+                "/api/plantilla", "/api/elegir_carpeta"}   # funcionan sin proyecto abierto
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "EditorTesis"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def _send(self, code, data, ctype, extra=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def _json(self, code, obj):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                   "application/json; charset=utf-8")
+
+    def _seguridad(self, url, q):
+        """Host, Origin y token. Devuelve True si pasa; si no, ya respondio 403."""
+        ok_hosts = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+        if self.headers.get("Host", "") not in ok_hosts:
+            self._json(403, {"error": "Host no permitido"})
+            return False
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in {f"http://{h}" for h in ok_hosts}:
+            self._json(403, {"error": "Origin no permitido"})
+            return False
+        tok = None
+        if url.path == "/api/recurso":   # <img>/<iframe> no envian cabeceras: token por ?t= como /pdf
+            tok = self.headers.get("X-Token") or q.get("t", [""])[0]
+        elif url.path.startswith("/api/"):
+            tok = self.headers.get("X-Token", "")
+        elif url.path == "/pdf":
+            tok = self.headers.get("X-Token") or q.get("t", [""])[0]
+        if tok is not None and not hmac.compare_digest(tok.encode(), TOKEN.encode()):
+            self._json(403, {"error": "token no válido"})
+            return False
+        return True
+
+    def _estatico(self, path):
+        rel = "index.html" if path == "/" else path[len("/static/"):] \
+            if path.startswith("/static/") else None
+        if rel is None:
+            return self._json(404, {"error": "no existe"})
+        partes = [x for x in rel.replace("\\", "/").split("/") if x not in ("", ".")]
+        if not partes or any(c == ".." or re.match(r"^[A-Za-z]:", c) for c in partes):
+            return self._json(400, {"error": "ruta no permitida"})
+        full = (STATIC / Path(*partes)).resolve()
+        try:
+            full.relative_to(STATIC.resolve())
+        except ValueError:
+            return self._json(400, {"error": "ruta no permitida"})
+        if not full.is_file():
+            return self._json(404, {"error": "no existe"})
+        ctype = mimetypes.guess_type(full.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+            ctype += "; charset=utf-8"
+        self._send(200, full.read_bytes(), ctype)
+
+    def _body(self, limite=MAX_BODY):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ApiError(400, "Content-Length no válido")
+        if n > limite:
+            raise ApiError(413, "cuerpo demasiado grande")
+        if n == 0:
+            return {}
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except ValueError:
+            raise ApiError(400, "JSON no válido")
+        if not isinstance(b, dict):
+            raise ApiError(400, "se esperaba un objeto JSON")
+        return b
+
+    def _dispatch(self, metodo):
+        url = urlparse(self.path)
+        q = parse_qs(url.query)
+        if not self._seguridad(url, q):
+            return
+        p = url.path
+        try:
+            if metodo == "GET" and (p == "/" or p.startswith("/static/")):
+                return self._estatico(p)
+            # El cuerpo se lee siempre: rechazar sin leerlo corta la conexion y el aviso no llega
+            self.cuerpo = self._body(MAX_BODY_PNG if p == "/api/import_png" else MAX_BODY) if metodo == "POST" else {}
+            if p in SIN_PROYECTO:
+                return self._responder(self._ruta_inicio(metodo, p))
+            if p != "/pdf" and not p.startswith("/api/"):
+                raise ApiError(404, "ruta no encontrada")
+            with usar_proyecto(self.headers.get("X-Proyecto") or q.get("p", [""])[0]):
+                self._con_proyecto(metodo, p, q)
+        except ApiError as e:
+            self._json(e.code, {"error": e.msg, **e.extra})
+        except (BrokenPipeError, ConnectionError):
+            pass
+        except Exception as e:  # no tumbar el servidor por un fallo de un endpoint
+            try:
+                self._json(500, {"error": f"{type(e).__name__}: {e}"})
+            except Exception:
+                pass
+
+    def _responder(self, r):
+        if r is None:
+            raise ApiError(404, "ruta no encontrada")
+        code, obj = r if isinstance(r, tuple) else (200, r)
+        self._json(code, obj)
+
+    def _ruta_inicio(self, m, p):
+        if m == "GET":
+            return {"/api/inicio": api_inicio,
+                    "/api/config": lambda: {"python_figuras": leer_config().get("python_figuras")}}.get(p, lambda: None)()
+        b = self.cuerpo
+        return {
+            "/api/config": lambda: api_config_post(b),
+            "/api/proyecto_abrir": lambda: api_proyecto_abrir(b),
+            "/api/proyecto_nuevo": lambda: api_proyecto_nuevo(b),
+            "/api/proyecto_olvidar": lambda: api_proyecto_olvidar(b),
+            "/api/plantilla": lambda: api_plantilla(b),
+            "/api/elegir_carpeta": api_elegir_carpeta,
+        }.get(p, lambda: None)()
+
+    def _con_proyecto(self, metodo, p, q):
+        if metodo == "GET" and p == "/pdf":
+            return self._send(200, pdf_visible().read_bytes(), "application/pdf")
+        if metodo == "GET" and p == "/api/word":
+            return self._send(200, word_exportado(),
+                              "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        if metodo == "GET" and p == "/api/zip":
+            return self._send(200, zip_proyecto(), "application/zip")
+        if metodo == "GET" and p == "/api/recurso":
+            datos, ctype = recurso_bytes(q)
+            return self._send(200, datos, ctype, {"X-Content-Type-Options": "nosniff"})
+        self._responder(self._ruta(metodo, p, q))
+
+    def _ruta(self, m, p, q):
+        if m == "GET":
+            return {
+                "/api/tree": api_tree,
+                "/api/completions": api_completions,
+                "/api/search": lambda: api_search(q),
+                "/api/todos": api_todos,
+                "/api/recursos": api_recursos,
+                "/api/wordcount": api_wordcount,
+                "/api/file": lambda: api_file_get(q),
+                "/api/filestat": lambda: api_filestat(q),
+                "/api/historial": lambda: api_historial(q),
+                "/api/historial_ver": lambda: api_historial_ver(q),
+                "/api/git_cambios": api_git_cambios,
+                "/api/pdf_info": lambda: {"pdf": info_pdf()},
+                "/api/synctex_ver": lambda: api_synctex_ver(q),
+                "/api/synctex_editar": lambda: api_synctex_editar(q),
+            }.get(p, lambda: None)()
+        if m == "POST":
+            b = self.cuerpo
+            return {
+                "/api/file": lambda: api_file_post(b),
+                "/api/respaldo": lambda: api_respaldo(b),
+                "/api/copia": lambda: api_copia(b),
+                "/api/fichero_nuevo": lambda: api_fichero_nuevo(b),
+                "/api/renombrar": lambda: api_renombrar(b),
+                "/api/build": lambda: api_build(b),
+                "/api/build_cancel": api_build_cancel,
+                "/api/word": api_word,
+                "/api/check_refs": api_check_refs,
+                "/api/sumatra": api_sumatra,
+                "/api/table": lambda: api_table(b),
+                "/api/figure": lambda: api_figure(b),
+                "/api/import_png": lambda: api_import_png(b),
+                "/api/git_commit": lambda: api_git_commit(b),
+                "/api/git_iniciar": api_git_iniciar,
+            }.get(p, lambda: None)()
+        return None
+
+    def do_GET(self):
+        self._dispatch("GET")
+
+    def do_POST(self):
+        self._dispatch("POST")
+
+    def do_HEAD(self):
+        self._dispatch("GET")
+
+
+class Servidor(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False
+
+
+def cerrar(srv):
+    """Limpieza al salir: matar los procesos en marcha."""
+    kill_all()
+    try:
+        srv.server_close()
+    except Exception:
+        pass
+
+
+def main(port=8765, open_browser=True):
+    global PORT
+    PORT = port
+    try:
+        srv = Servidor(("127.0.0.1", port), Handler)
+    except OSError as e:
+        print(f"No se pudo abrir el puerto {port}: {e}", file=sys.stderr)
+        return 1
+    url = f"http://127.0.0.1:{port}/?t={TOKEN}"
+    print(f"Editor de la tesis en {url}\nCtrl+C para cerrar.", flush=True)
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        srv.serve_forever(poll_interval=0.3)
+    except KeyboardInterrupt:
+        print("\nCerrando...", flush=True)
+    finally:
+        cerrar(srv)
+    return 0

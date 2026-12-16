@@ -1,0 +1,200 @@
+"""Pruebas de la compilacion sin LaTeX: lectura de errores, PDF bueno, auxiliares y cancelacion."""
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import build  # noqa: E402
+import server  # noqa: E402
+from trabajo_win import Trabajo  # noqa: E402
+
+PDF = b"%PDF-1.5\n"
+FIN = b"\nstartxref\n1\n%%EOF\n"
+
+
+@pytest.fixture
+def raiz(tmp_path, monkeypatch):
+    for d in ("build", "capitulos", "glosario", "bib"):
+        (tmp_path / d).mkdir()
+    monkeypatch.setattr(build, "ROOT", tmp_path)
+    monkeypatch.setattr(build, "BUILD", tmp_path / "build")
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    return tmp_path
+
+
+def latex(raiz, monkeypatch, rc=0, log="Output written on main.pdf (5 pages, 1 bytes).\n", pdf=PDF + b"n" + FIN, antes=None):
+    def falso(only=None, sin_imagenes=False):
+        if antes:
+            antes()
+        (raiz / "build" / "main.log").write_text(log, encoding="utf-8")
+        (raiz / "build" / "main.pdf").write_bytes(pdf)
+        return rc, "fuera de tiempo" if rc == -1 else ""
+    monkeypatch.setattr(build, "lualatex", falso)
+
+
+# ------------------------------------------------------------ lectura del log
+def test_error_con_contexto_y_sin_linea_fatal_duplicada():
+    r = build.parse_log("./capitulos/02.tex:7: Undefined control sequence.\n<argument> Titulo \\malo \n"
+                        "                 \nl.7 \\section{Titulo \\malo}\n"
+                        "./capitulos/02.tex:7:  ==> Fatal error occurred, no output PDF file produced!\n")
+    assert r["errores"] == [{"fichero": "capitulos/02.tex", "linea": 7,
+                             "mensaje": "Undefined control sequence. | l.7 \\section{Titulo \\malo}"}]
+
+
+def test_error_en_fichero_generado_o_ruta_absoluta():
+    r = build.parse_log("uild/main.acr:20: Misplaced alignment tab character &.\n"
+                        "C:/miktex/tex/x.def:3: Otro\n")
+    assert [(e["fichero"], e["linea"]) for e in r["errores"]] == [("build/main.acr", 20), ("C:/miktex/tex/x.def", 3)]
+
+
+def test_citas_y_referencias_con_ambas_comillas():
+    r = build.parse_log("LaTeX Warning: Citation 'uno' on page 3 undefined on input line 7.\n"
+                        "LaTeX Warning: Citation `dos' on page 3 undefined on input line 7.\n"
+                        "LaTeX Warning: Reference `fig:x' on page 3 undefined on input line 8.\n"
+                        "LaTeX Warning: Otra cosa.\n")
+    assert r["citas_indefinidas"] == ["uno", "dos"] and r["refs_indefinidas"] == ["fig:x"]
+    assert r["avisos"] == ["LaTeX Warning: Otra cosa."]
+
+
+def test_une_lineas_partidas_sin_tragarse_un_error():
+    larga = "LaTeX Warning: Citation 'una_clave_larga' on page 3 undefined on input line 7."
+    relleno = "x" * (79 - 40)
+    partida = (relleno + " " + larga)[:79] + "\n" + (relleno + " " + larga)[79:]
+    assert build.parse_log(partida)["citas_indefinidas"] == ["una_clave_larga"]
+    r = build.parse_log("y" * 79 + "\n./a.tex:1: Error\n")
+    assert r["errores"][0]["fichero"] == "a.tex"
+
+
+def test_pdf_bloqueado_se_explica():
+    r = build.parse_log("main.tex:11: I can't write on file `main.pdf'.\nmain.tex:11: Emergency stop.\n")
+    assert len(r["errores"]) == 1 and "otro programa" in r["errores"][0]["mensaje"]
+
+
+def test_errores_biber():
+    base = "INFO - Looking for bibtex file 'bib/tesis.bib' for section 0\n"
+    r = build.errores_biber(base + "ERROR - BibTeX subsystem: C:\\T\\a_1.utf8, line 11, syntax error: found \"author\"\n")
+    assert r == [{"fichero": "bib/tesis.bib", "linea": 11, "mensaje": "biber: syntax error: found \"author\""}]
+    r = build.errores_biber(base + "ERROR - BibTeX subsystem: C:\\T\\a_1.utf8, line 12, syntax error: at end of input\n"
+                            "WARN - BibTeX subsystem: C:\\T\\a_1.utf8, line 11, warning: possible runaway string started at line 10\n")
+    assert r[0]["linea"] == 10 and "llave" in r[0]["mensaje"]
+    assert "raro" in build.errores_biber("algo raro")[0]["mensaje"]
+
+
+def test_error_en_siglas_lleva_a_la_fuente(raiz):
+    (raiz / "build" / "main.acr").write_text("\\glossentry{aa}{x}\n\\glossentry{zz}{x}\n", encoding="utf-8")
+    (raiz / "glosario" / "siglas.tex").write_text("\\newacronym{aa}{A}{a}\n%\n\\newacronym{zz}{ZZ}{A & B}\n", encoding="utf-8")
+    e = build.situar_en_origen({"fichero": "build/main.acr", "linea": 2, "mensaje": "Misplaced &"})
+    assert (e["fichero"], e["linea"]) == ("glosario/siglas.tex", 3) and "'zz'" in e["mensaje"]
+
+
+# ------------------------------------------------------------ resultado y PDF
+def test_codigo_de_error_nunca_es_exito(raiz, monkeypatch):
+    latex(raiz, monkeypatch, rc=1, log="nada reconocible\n")
+    s = build.build(4)
+    assert s["ok"] is False and "nada reconocible" in s["errores"][0]["mensaje"]
+
+
+def test_un_error_conserva_el_ultimo_pdf(raiz, monkeypatch):
+    latex(raiz, monkeypatch)
+    assert build.build(4)["ok"]
+    bueno = server.pdf_visible().read_bytes()
+    latex(raiz, monkeypatch, rc=1, log="./a.tex:1: Error\n", pdf=PDF + b"a medias")
+    assert not build.build(4)["ok"]
+    assert server.pdf_visible().read_bytes() == bueno == (raiz / "build" / "main.pdf").read_bytes()
+    assert server.info_pdf()["paginas"] == 5
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_primer_error_conserva_un_pdf_sin_ultimo_ok(raiz, monkeypatch, fresh):
+    viejo = PDF + b"viejo" + FIN
+    (raiz / "build" / "main.pdf").write_bytes(viejo)
+    latex(raiz, monkeypatch, rc=1, log="./a.tex:1: Error\n", pdf=PDF + b"a medias")
+    assert not build.build(4, fresh=fresh)["ok"]
+    assert server.pdf_visible().read_bytes() == viejo
+
+
+def test_pdf_a_medias_no_se_muestra(raiz):
+    (raiz / "build" / "main.pdf").write_bytes(PDF + b"a medias")
+    with pytest.raises(server.ApiError):
+        server.pdf_visible()
+    assert server.info_pdf() is None
+
+
+def test_mensaje_de_tiempo_limite_no_se_pierde(raiz, monkeypatch):
+    latex(raiz, monkeypatch, rc=-1, log="./a.tex:1: Error viejo\n")
+    assert [e["mensaje"] for e in build.build(4)["errores"]] == ["fuera de tiempo"]
+
+
+# ------------------------------------------------------------ auxiliares y turno
+@pytest.mark.parametrize("rc,log,limpia", [
+    (1, "./capitulos/a.tex:1: Error\n", False),     # error normal: se aprovechan
+    (1, "uild/main.toc:1: Error\n", True),          # el error esta dentro de un auxiliar
+    (1, "nada\n", True), (-1, "", True)])           # desconocido o detenido
+def test_auxiliares_se_borran_solo_si_hace_falta(raiz, monkeypatch, rc, log, limpia):
+    latex(raiz, monkeypatch, rc=rc, log=log)
+    build.build(4)
+    aux = raiz / "build" / "main.aux"
+    aux.write_text("x")
+    visto = []
+    latex(raiz, monkeypatch, antes=lambda: visto.append(aux.exists()))
+    assert build.build(4)["ok"] and visto == [not limpia]
+
+
+def test_fresh_conserva_el_ultimo_pdf(raiz, monkeypatch):
+    latex(raiz, monkeypatch)
+    build.build(4)
+    (raiz / "build" / "main.aux").write_text("x")
+    visto = []
+    latex(raiz, monkeypatch, antes=lambda: visto.append(
+        ((raiz / "build" / "main.aux").exists(), (raiz / "build" / "ultimo_ok.pdf").exists())))
+    build.build(4, fresh=True)
+    assert visto == [(False, True)]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="bloqueo de Windows")
+def test_dos_compilaciones_a_la_vez_no(raiz):
+    t = build.Turno()
+    assert build.build(4) is None
+    t.soltar(True)
+
+
+# ------------------------------------------------------------ servidor
+def test_ubicar_citas(raiz):
+    (raiz / "capitulos" / "01.tex").write_text(
+        "a\n\\parencite[p. 3]{otra2020, falta2020}\n% \\cite{falta2020}\n\\cite{falta2020b}\n", encoding="utf-8")
+    r = server.ubicar(["falta2020"], r"[A-Za-z]*[cC]ite[A-Za-z]*", "falta {}")
+    assert r == [{"fichero": "capitulos/01.tex", "linea": 2, "mensaje": "falta falta2020"}]
+    assert server.ubicar(["nada"], "cite", "falta {}") == [{"fichero": "", "linea": 0, "mensaje": "falta nada"}]
+
+
+def test_cancelar(raiz, monkeypatch):
+    monkeypatch.setattr(server, "TOOLS", raiz)
+    (raiz / "build.py").write_text("import time; time.sleep(60)\n")
+    res = {}
+    h = threading.Thread(target=lambda: res.update(server.api_build({})))
+    h.start()
+    while not server.BUILD_LOCK.locked():
+        time.sleep(0.01)
+    t = time.time()
+    assert server.api_build_cancel() == {"ok": True}
+    h.join(10)
+    assert res["cancelado"] and not res["ok"] and time.time() - t < 5
+    assert server.api_build_cancel() == {"ok": False}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Job Object de Windows")
+def test_trabajo_mata_a_los_descendientes():
+    nieto = "import subprocess,sys,time; p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); print(p.pid, flush=True); time.sleep(60)"
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.5)\n" + nieto], stdout=subprocess.PIPE, text=True)
+    t = Trabajo(p)
+    pid = p.stdout.readline().strip()
+    t.cerrar()
+    p.wait(5)
+    time.sleep(0.3)
+    assert pid not in subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+    p.stdout.close()

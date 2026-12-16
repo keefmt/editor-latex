@@ -1,0 +1,2790 @@
+/* Editor de tesis: frontend (un solo fichero, sin dependencias salvo CodeMirror 5). */
+(function () {
+  'use strict';
+
+  /* ===================== 1. Utilidades y token ===================== */
+  const $ = (id) => document.getElementById(id);
+
+  function el(tag, props, ...kids) {
+    const n = document.createElement(tag);
+    if (props) {
+      for (const [k, v] of Object.entries(props)) {
+        if (v == null || v === false) continue;
+        if (k === 'class') n.className = v;
+        else if (k === 'text') n.textContent = v;
+        else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+        else if (v === true) n.setAttribute(k, '');
+        else n.setAttribute(k, v);
+      }
+    }
+    for (const c of kids.flat()) if (c != null && c !== false) n.append(c);
+    return n;
+  }
+
+  // Elemento que hace de botón: clic o Enter/Espacio
+  function activable(nodo, alActivar) {
+    nodo.addEventListener('click', alActivar);
+    nodo.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); alActivar(); }
+    });
+    return nodo;
+  }
+
+  // Flechas, Inicio y Fin dentro de un role="tablist"; activar(pestaña) decide qué hacer al llegar
+  function flechasTabs(cont, activar) {
+    cont.addEventListener('keydown', (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const tabs = [...cont.querySelectorAll('[role=tab]')], i = tabs.indexOf(document.activeElement), n = tabs.length;
+      if (i < 0) return;
+      const j = e.key === 'ArrowRight' ? (i + 1) % n : e.key === 'ArrowLeft' ? (i - 1 + n) % n
+        : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
+      if (j < 0) return;
+      e.preventDefault();
+      activar(tabs[j]);
+    });
+  }
+
+  // Token: de ?t= a sessionStorage y fuera de la URL
+  let TOKEN = new URLSearchParams(location.search).get('t');
+  if (TOKEN) {
+    sessionStorage.setItem('editor_token', TOKEN);
+    history.replaceState(null, '', location.pathname);
+  } else {
+    TOKEN = sessionStorage.getItem('editor_token') || '';
+  }
+
+  // Proyecto de esta pestaña: el servidor rechaza lo que sea para otro
+  let PROYECTO = '';
+  const cabeceras = () => ({ 'X-Token': TOKEN, 'X-Proyecto': PROYECTO });
+
+  // Llamada a la API: nunca lanza; devuelve {ok, status, data}
+  // ms (opcional): tiempo máximo de espera
+  async function api(method, url, body, ms) {
+    const corte = ms ? new AbortController() : null;
+    const reloj = ms ? setTimeout(() => corte.abort(), ms) : null;
+    try {
+      const r = await fetch(url, {
+        method,
+        headers: { ...cabeceras(), 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: corte ? corte.signal : undefined,
+      });
+      let data = null;
+      const txt = await r.text();
+      try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = { error: txt }; }
+      return { ok: r.ok, status: r.status, data: data || {} };
+    } catch (e) {
+      return { ok: false, status: 0, data: { error: 'Sin conexión con el servidor: ' + e.message } };
+    } finally { clearTimeout(reloj); }
+  }
+
+  let msgTimer = null;
+  function mensaje(txt, error) {
+    const m = $('mensaje');
+    m.textContent = txt || '';
+    m.className = 'mensaje' + (error ? ' error' : '');
+    m.title = txt || '';
+    clearTimeout(msgTimer);
+    if (txt) msgTimer = setTimeout(() => { m.textContent = ''; }, 8000);
+  }
+  const errTxt = (r) => (r.data && r.data.error) || ('Error HTTP ' + r.status);
+
+  /* ===================== 2. Estado global ===================== */
+  const state = {
+    path: null,        // fichero abierto
+    hash: null,        // hash en disco conocido
+    dirty: false,
+    loading: false,
+    savingP: null,
+    conflictOpen: false,
+    abriendo: false,   // cargando un fichero: editor bloqueado
+    noUtf8: false,     // el fichero abierto no es UTF-8: solo lectura
+    fallo: null,       // 'error' | 'conflicto' mientras el texto no llega al disco
+    raiz: '',          // identifica el proyecto en los borradores
+    tesis: true,       // estructura de la tesis: capitulos/, figuras/capNN/...
+    nombre: '', principal: '',
+    completions: { cites: [], labels: [] },
+    lastBuild: null,
+    lastWord: null,    // avisos de la última exportación a Word
+    lastRefs: null,
+  };
+
+  /* ===================== 3. Diálogo modal ===================== */
+  // botones: [{texto, valor, cls, alPulsar: async () => (false = no cerrar)}]
+  // Esc pulsa el botón que sale sin hacer nada. Si no lo hay (borrador sin guardar), hay que elegir.
+  const SALIDAS = ['Cancelar', 'Cerrar', 'Ahora no'];
+  let focoPrevio = null;
+  document.addEventListener('keydown', (e) => {
+    if ($('modal-fondo').hidden) return;
+    if (e.key === 'Tab') {
+      // el foco no sale del diálogo; la lista se recalcula en cada pulsación
+      const modal = $('modal');
+      const cands = [...modal.querySelectorAll('input,select,textarea,button,a[href],[tabindex]')]
+        .filter((n) => !n.disabled && !(n.tabIndex < 0) && n.offsetParent !== null);
+      if (!cands.length) { e.preventDefault(); return; }
+      const ini = cands[0], fin = cands[cands.length - 1], act = document.activeElement;
+      if (!modal.contains(act)) { e.preventDefault(); (e.shiftKey ? fin : ini).focus(); }
+      else if (e.shiftKey && act === ini) { e.preventDefault(); fin.focus(); }
+      else if (!e.shiftKey && act === fin) { e.preventDefault(); ini.focus(); }
+      return;
+    }
+    if (e.key === 'Enter') {
+      // Enter en un campo de texto pulsa el botón principal
+      const t = e.target, ok = $('modal-botones').querySelector('.primario');
+      if (e.isComposing || e.repeat || e.defaultPrevented || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (!(t.tagName === 'INPUT' && t.type === 'text' && $('modal-cuerpo').contains(t)) || !ok || ok.disabled) return;
+      e.preventDefault();
+      ok.click();
+      return;
+    }
+    if (e.key !== 'Escape' || e.isComposing) return;
+    e.preventDefault(); e.stopPropagation();
+    const bs = [...$('modal-botones').children];
+    if (e.repeat || bs.some((b) => b.disabled)) return;   // tecla mantenida, u operación en marcha
+    const salida = bs.find((b) => SALIDAS.includes(b.textContent));
+    if (!salida) return;
+    salida.click();
+  }, true);
+  function dialogo(titulo, cuerpo, botones, ancho) {
+    if ($('modal-fondo').hidden) focoPrevio = document.activeElement;
+    return new Promise((resolve) => {
+      $('modal-titulo').textContent = titulo;
+      const cb = $('modal-cuerpo'); cb.textContent = '';
+      cb.append(cuerpo);
+      const err = $('modal-error'); err.hidden = true; err.textContent = '';
+      const bs = $('modal-botones'); bs.textContent = '';
+      // el foco vuelve antes de resolver, para que mande lo que venga después (cm.focus(), otro diálogo)
+      const cerrar = (v) => {
+        $('modal-fondo').hidden = true;
+        if (focoPrevio && focoPrevio.isConnected) focoPrevio.focus();
+        resolve(v);
+      };
+      $('modal').classList.toggle('ancho', !!ancho);
+      for (const b of botones) {
+        const btn = el('button', { class: b.cls || '', text: b.texto });
+        btn.addEventListener('click', async () => {
+          if (b.alPulsar) {
+            btn.disabled = true;
+            let r;
+            try { r = await b.alPulsar(); } finally {
+              btn.disabled = false;
+              if (document.activeElement === document.body) btn.focus();   // el botón desactivado perdió el foco
+            }
+            if (r === false) return;
+          }
+          cerrar(b.valor);
+        });
+        bs.append(btn);
+      }
+      $('modal-fondo').hidden = false;
+      const btns = [...bs.children];
+      const primero = cb.querySelector('input,select')
+        || btns.find((b) => SALIDAS.includes(b.textContent))
+        || btns.find((b) => !b.classList.contains('peligro'))
+        || btns[0];
+      if (primero) primero.focus();
+    });
+  }
+  function errorDialogo(txt) {
+    const e = $('modal-error');
+    e.textContent = txt; e.hidden = !txt;
+  }
+
+  /* ===================== 4. CodeMirror ===================== */
+  // Plegado: \section (y demás títulos) hasta el siguiente del mismo nivel o superior, y \begin{X}…\end{X}
+  const NIVEL_PLEGADO = { part: 0, chapter: 1, section: 2, subsection: 3, subsubsection: 4 };
+  const RE_PLEGADO = /^\s*\\(part|chapter|section|subsection|subsubsection)\*?\s*[[{]/;
+  const sinComentario = (t) => t.replace(/(^|[^\\])%.*$/, '$1');
+  function rangoPlegable(ed, ini) {
+    const n = ini.line, crudo = ed.getLine(n), t = sinComentario(crudo), ult = ed.lastLine();
+    const sec = RE_PLEGADO.exec(t);
+    if (sec) {
+      let fin = n;
+      for (let l = n + 1; l <= ult; l++) {
+        const x = sinComentario(ed.getLine(l)), m = RE_PLEGADO.exec(x);
+        if ((m && NIVEL_PLEGADO[m[1]] <= NIVEL_PLEGADO[sec[1]]) || x.includes('\\end{document}')) break;
+        if (ed.getLine(l).trim()) fin = l;
+      }
+      return fin > n ? { from: { line: n, ch: crudo.length }, to: { line: fin, ch: ed.getLine(fin).length } } : undefined;
+    }
+    const b = /\\begin\{([^}]+)\}/.exec(t);
+    if (!b) return undefined;
+    const abre = '\\begin{' + b[1] + '}', cierra = '\\end{' + b[1] + '}';
+    let nivel = 0;
+    for (let l = n; l <= ult; l++) {
+      const x = sinComentario(ed.getLine(l));
+      for (let i = l === n ? b.index : 0; i < x.length; i++) {
+        if (x.startsWith(abre, i)) nivel++;
+        else if (x.startsWith(cierra, i) && --nivel === 0) {
+          return l > n ? { from: { line: n, ch: crudo.length }, to: { line: l, ch: i } } : undefined;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  const cm = CodeMirror.fromTextArea($('editor'), {
+    mode: 'stex',
+    theme: 'tesis',
+    lineNumbers: true,
+    lineWrapping: true,
+    inputStyle: 'contenteditable',
+    spellcheck: true,
+    matchBrackets: { maxScanLines: 3000 },
+    autoCloseBrackets: { pairs: '{}[]()$$', closeBefore: ')]}$.,;:\\', triples: '', explode: '' },
+    gutters: ['marcas-build', 'CodeMirror-linenumbers', 'CodeMirror-foldgutter'],
+    foldOptions: { rangeFinder: rangoPlegable, widget: ' … ' },
+    foldGutter: { rangeFinder: rangoPlegable },
+    extraKeys: {
+      'Ctrl-S': () => { guardar(); },
+      'Cmd-S': () => { guardar(); },
+      'Esc': () => (($('barra-buscar').hidden) ? CodeMirror.Pass : cerrarBusqueda()),
+    },
+  });
+  // Tras una barra invertida (\{, \[, \$) no se añade el cierre: sobraría y no compilaría
+  const trasBarra = {};
+  for (const c of '{[($') {
+    trasBarra["'" + c + "'"] = (ed) => {
+      const p = ed.getCursor();
+      const barras = /\\*$/.exec(ed.getLine(p.line).slice(0, p.ch))[0].length;
+      if (ed.somethingSelected() || barras % 2 === 0) return CodeMirror.Pass;
+      ed.replaceSelection(c, 'end', '+input');
+      return undefined;
+    };
+  }
+  cm.addKeyMap(trasBarra);
+
+  // Títulos de sección en negrita: \section{…} con * y [corto] opcionales, en una sola línea y fuera de comentarios
+  const RE_TITULO = /\\(?:part|chapter|section|subsection|subsubsection)(?![A-Za-z@])\*?\s*(?:\[[^\]]*\])?\s*\{/g;
+  let tituloLinea = null, tituloRangos = [];
+  function rangosTitulo(s) {
+    if (s === tituloLinea) return tituloRangos;
+    let fin = s.length;
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === '\\') i++;
+      else if (s[i] === '%') { fin = i; break; }
+    }
+    const t = s.slice(0, fin), rangos = [];
+    RE_TITULO.lastIndex = 0;
+    for (let m = RE_TITULO.exec(t); m; m = RE_TITULO.exec(t)) {
+      if (/(?:^|[^\\])(?:\\\\)*$/.test(t.slice(0, m.index)) === false) continue;   // la barra era un salto \\
+      let nivel = 1, i = m.index + m[0].length;
+      for (; i < t.length && nivel; i++) {
+        if (t[i] === '\\') i++;
+        else if (t[i] === '{') nivel++;
+        else if (t[i] === '}') nivel--;
+      }
+      const hasta = Math.min(i, t.length);
+      rangos.push([m.index, hasta]);
+      RE_TITULO.lastIndex = hasta;
+    }
+    tituloLinea = s; tituloRangos = rangos;
+    return rangos;
+  }
+  cm.addOverlay({
+    token(s) {
+      for (const [a, b] of rangosTitulo(s.string)) {
+        if (s.pos < a) { s.pos = a; return null; }
+        if (s.pos < b) { s.pos = b; return 'titulo-sec'; }
+      }
+      s.skipToEnd();
+      return null;
+    },
+  });
+
+  // Línea activa: se marca a mano para no pintarla con una selección ni sin fichero
+  let lineaActiva = null;
+  function marcarLineaActiva() {
+    const CLASE = 'CodeMirror-activeline-background', doc = cm.getDoc();
+    const nueva = state.path && !cm.somethingSelected() ? doc.getLineHandle(cm.getCursor().line) : null;
+    if (lineaActiva && lineaActiva.h === nueva && lineaActiva.doc === doc) return;
+    if (lineaActiva) {
+      try { lineaActiva.doc.removeLineClass(lineaActiva.h, 'background', CLASE); } catch (e) { /* otro documento o línea borrada */ }
+      lineaActiva = null;
+    }
+    if (nueva) { doc.addLineClass(nueva, 'background', CLASE); lineaActiva = { doc, h: nueva }; }
+  }
+  cm.on('cursorActivity', marcarLineaActiva);
+  cm.on('swapDoc', marcarLineaActiva);
+  function comentar() {
+    if (!cm.getOption('readOnly')) cm.toggleComment({ indent: true });
+  }
+  // Pliega el bloque más interno que contiene el cursor, o lo despliega si ya está plegado
+  function plegarAqui() {
+    const l0 = cm.getCursor().line;
+    if (cm.isFolded({ line: l0, ch: cm.getLine(l0).length })) { cm.foldCode({ line: l0, ch: 0 }, null, 'unfold'); return; }
+    for (let l = l0; l >= 0; l--) {
+      const r = rangoPlegable(cm, { line: l, ch: 0 });
+      if (r && r.to.line >= l0) {
+        cm.setCursor({ line: l, ch: r.from.ch });
+        cm.foldCode({ line: l, ch: 0 }, null, 'fold');
+        return;
+      }
+    }
+  }
+  // Pliega todas las secciones; el capítulo no, porque ocultaría el fichero entero
+  function plegarTodo() {
+    cm.operation(() => {
+      cm.setCursor({ line: 0, ch: 0 });
+      for (let l = cm.firstLine(); l <= cm.lastLine(); l++) {
+        const m = RE_PLEGADO.exec(sinComentario(cm.getLine(l)));
+        if (m && NIVEL_PLEGADO[m[1]] >= 2) cm.foldCode({ line: l, ch: 0 }, null, 'fold');
+      }
+    });
+  }
+  cm.getInputField().setAttribute('spellcheck', 'true');
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's' || e.defaultPrevented) return;
+    e.preventDefault();
+    if ($('modal-fondo').hidden) guardar();
+  });
+  window.addEventListener('beforeunload', (e) => { if (state.dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+  cm.on('change', () => {
+    if (state.loading) return;
+    marcarSucio(true);
+    if (!borradorTimer) borradorTimer = setTimeout(escribirBorrador, 1000);
+    programarAutoguardado();
+  });
+
+  function marcarSucio(v) {
+    state.dirty = v;
+    const i = $('indicador');
+    if (v) { i.textContent = '● sin guardar'; i.className = 'indicador'; }
+    else { i.textContent = state.path ? 'guardado' : ''; i.className = 'indicador ok'; }
+    const t = document.querySelector('#abiertos .activa');
+    if (t) t.classList.toggle('sucio', v);
+  }
+
+  // El editor solo admite escritura con un fichero UTF-8 abierto y sin cargas en curso
+  function actualizarBloqueo() {
+    cm.setOption('readOnly', !state.path || state.abriendo || state.noUtf8);
+    $('centro-vacio').hidden = !!state.path;
+    $('aviso-codificacion').hidden = !state.noUtf8;
+    $('btn-reemplazar').disabled = $('btn-reemplazar-todo').disabled = !!cm.getOption('readOnly');
+  }
+
+  // conservarUndo: sustituye el texto como una edición más, para poder volver con Ctrl+Z
+  function cargarTexto(texto, hash, conservarUndo) {
+    const cur = cm.getCursor(), top = cm.getScrollInfo().top;
+    state.loading = true;
+    cm.setValue(texto);
+    if (!conservarUndo) cm.clearHistory();
+    else { cm.setCursor(cur); cm.scrollTo(null, top); }
+    state.loading = false;
+    textoCargado(hash);
+  }
+  function textoCargado(hash) {
+    state.hash = hash;
+    $('aviso-disco').hidden = true;
+    marcarSucio(false);
+    programarPalabras(0);
+    programarEsquema(0);
+  }
+
+  // extra (opcional): {col, len} (col 1-based) para colocar el cursor y resaltar el texto hallado
+  function saltarALinea(linea, extra) {
+    const l = Math.max(0, Math.min(cm.lineCount() - 1, linea - 1));
+    const ch = extra && extra.col ? Math.max(0, Math.min(cm.getLine(l).length, extra.col - 1)) : 0;
+    cm.setCursor({ line: l, ch });
+    cm.scrollIntoView({ line: l, ch }, 120);
+    cm.addLineClass(l, 'background', 'cm-linea-resaltada');
+    setTimeout(() => cm.removeLineClass(l, 'background', 'cm-linea-resaltada'), 2000);
+    if (extra && extra.len) {
+      const marca = cm.markText({ line: l, ch }, { line: l, ch: Math.min(cm.getLine(l).length, ch + extra.len) },
+        { className: 'cm-busqueda-resaltado' });
+      setTimeout(() => marca.clear(), 2500);
+    }
+    cm.focus();
+  }
+
+  const normPath = (p) => {
+    let s = String(p || '').replace(/\\/g, '/');
+    while (s.startsWith('./')) s = s.slice(2);
+    return s;
+  };
+
+  /* ===================== 5. Abrir / guardar / conflictos ===================== */
+  const T_FICHERO = 15000;   // una petición de guardado o lectura nunca espera más que esto
+
+  // Aviso fijo mientras haya texto que no llega al disco. tipo: 'error' | 'conflicto' | null
+  function fallo(tipo, txt) {
+    state.fallo = tipo;
+    $('aviso-guardado').hidden = !tipo;
+    if (!tipo) return;
+    $('aviso-disco').hidden = true;   // un solo aviso a la vez
+    $('aviso-guardado-texto').textContent = txt;
+    $('btn-reintentar').textContent = tipo === 'conflicto' ? 'Resolver…' : 'Reintentar';
+  }
+
+  // --- Borradores: copia del texto sin guardar en este navegador, una por fichero
+  const TAB_ID = Math.random().toString(36).slice(2);
+  const claveBorrador = (path) => 'editor_borrador:' + (state.raiz || '') + ':' + path;
+  let borradorTimer = null;
+  function leerBorrador(path) {
+    try {
+      const d = JSON.parse(localStorage.getItem(claveBorrador(path)));
+      return d && typeof d.texto === 'string' ? d : null;
+    } catch (e) { return null; }
+  }
+  function escribirBorrador() {
+    clearTimeout(borradorTimer); borradorTimer = null;
+    if (!state.path || !state.dirty) return;
+    try {
+      localStorage.setItem(claveBorrador(state.path), JSON.stringify(
+        { texto: cm.getValue(), hash: state.hash, fecha: Date.now(), tab: TAB_ID }));
+      state.sinBorrador = false;
+    } catch (e) { state.sinBorrador = true; }   // almacenamiento lleno o desactivado
+  }
+  function borrarBorrador(path, aunqueSeaDeOtraPestana) {
+    clearTimeout(borradorTimer); borradorTimer = null;
+    const d = leerBorrador(path);
+    if (!d || (d.tab !== TAB_ID && !aunqueSeaDeOtraPestana)) return;
+    try { localStorage.removeItem(claveBorrador(path)); } catch (e) { /* nada */ }
+  }
+  function ficherosConBorrador() {
+    const pre = claveBorrador(''), res = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k.startsWith(pre)) res.push(k.slice(pre.length));
+      }
+    } catch (e) { /* sin almacenamiento */ }
+    return res.sort();
+  }
+  // Copia en el servidor lo que se va a descartar. Devuelve false si no se pudo
+  async function respaldar(path, text) {
+    const r = await api('POST', '/api/respaldo', { path, text }, T_FICHERO);
+    if (!r.ok) mensaje('No se pudo guardar una copia de tu texto, así que no se descarta: ' + errTxt(r), true);
+    return r.ok;
+  }
+  // Tras abrir un fichero: ofrece el borrador si difiere del disco
+  async function ofrecerBorrador() {
+    const path = state.path, d = leerBorrador(path);
+    if (!d) return;
+    if (d.texto === cm.getValue()) { borrarBorrador(path, true); return; }
+    const cambiado = d.hash !== state.hash;
+    const elec = await dialogo('Hay texto sin guardar de este fichero',
+      el('div', null,
+        el('p', { text: path + ': borrador del ' + new Date(d.fecha).toLocaleString('es-ES') + ', que no llegó a guardarse.' }),
+        cambiado ? el('p', { text: 'El fichero ha cambiado en disco desde entonces. Si lo recuperas, se te preguntará antes de sobrescribir.' }) : null,
+        el('pre', { text: d.texto.slice(0, 20000) })),
+      [
+        { texto: 'Descartar borrador', valor: 'no', cls: 'peligro', alPulsar: () => respaldar(path, d.texto) },
+        { texto: 'Recuperar', valor: 'si', cls: 'primario' },
+      ]);
+    if (elec === 'no') { borrarBorrador(path, true); return; }
+    const hashDisco = state.hash;
+    cargarTexto(d.texto, d.hash || hashDisco, true);
+    marcarSucio(true);
+    escribirBorrador();          // pasa a ser de esta pestaña
+    programarAutoguardado();
+  }
+
+  // Guarda hasta que no quede nada pendiente
+  async function guardarSiSucio() {
+    while (state.path && state.dirty) if (!(await guardar())) return false;
+    return true;
+  }
+
+  // --- Ficheros abiertos: path -> {doc, hash, noUtf8, pos}, en el orden de las pestañas.
+  // Al cambiar de fichero siempre se guarda antes: los de segundo plano nunca tienen texto pendiente.
+  // doc es null si la pestaña viene de la sesión anterior y aún no se ha visitado.
+  const abiertos = new Map();
+  const docNuevo = (texto) => new CodeMirror.Doc(texto, 'stex');
+  function recordarActual() {
+    const e = state.path && abiertos.get(state.path);
+    if (!e) return;
+    const c = cm.getCursor();
+    e.hash = state.hash;
+    e.noUtf8 = state.noUtf8;
+    e.pos = { l: c.line, c: c.ch, top: Math.round(cm.getScrollInfo().top) };
+  }
+  function mostrarDoc(doc) {
+    cm.closeHint();
+    cm.swapDoc(doc);
+    $('nombre-fichero').textContent = state.path || '';
+    $('estado-fichero').textContent = state.path || 'Sin fichero';
+    actualizarPos();
+    actualizarArbolActivo();
+    actualizarBotonSolo();
+    pintarAbiertos();
+  }
+  function pintarAbiertos() {
+    const cont = $('abiertos');
+    cont.textContent = '';
+    cont.hidden = !abiertos.size;
+    for (const path of abiertos.keys()) {
+      const act = path === state.path;
+      // tabindex móvil: la pestaña activa (o la primera, si no hay ninguna) entra en el orden de tabulación
+      const entra = act || (!abiertos.has(state.path) && path === abiertos.keys().next().value);
+      const t = el('div', { class: 'ftab' + (act ? ' activa' : '') + (act && state.dirty ? ' sucio' : ''), title: path },
+        el('button', { role: 'tab', 'aria-selected': act ? 'true' : 'false', tabindex: entra ? '0' : '-1', 'data-path': path, text: path.split('/').pop(), onclick: () => openFile(path) }),
+        el('button', { class: 'ftab-x', tabindex: '-1', title: 'Cerrar (Alt+W)', 'aria-label': 'Cerrar ' + path, onclick: () => cerrarFichero(path) }, icono('i-cerrar')));
+      t.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
+      t.addEventListener('auxclick', (e) => { if (e.button === 1) cerrarFichero(path); });
+      cont.append(t);
+      if (act) t.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+  // Pestañas de ficheros: las flechas solo mueven el foco; Enter/Espacio abren y Supr cierra
+  function iniciarTabsFicheros() {
+    const cont = $('abiertos');
+    flechasTabs(cont, (b) => b.focus());
+    cont.addEventListener('keydown', async (e) => {
+      const b = document.activeElement;
+      if (e.key !== 'Delete' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !b || b.getAttribute('role') !== 'tab' || !cont.contains(b)) return;
+      e.preventDefault();
+      await cerrarFichero(b.dataset.path);
+      const a = cont.querySelector('[role=tab][tabindex="0"]');
+      if (a) a.focus();
+    });
+  }
+  async function cerrarFichero(path) {
+    if (state.abriendo || !abiertos.has(path)) return;
+    if (path === state.path) {
+      if (!(await guardarSiSucio())) return;
+      const lista = [...abiertos.keys()], i = lista.indexOf(path), vecino = lista[i + 1] || lista[i - 1];
+      if (vecino) await openFile(vecino);
+      if (state.path === path) {
+        if (state.dirty || state.abriendo) return;
+        state.path = null; state.noUtf8 = false;
+        fallo(null);
+        mostrarDoc(docNuevo(''));
+        textoCargado(null);
+        actualizarBloqueo();
+      }
+    }
+    abiertos.delete(path);
+    pintarAbiertos();
+    programarSesion();
+  }
+  function ficheroVecino(paso) {
+    const lista = [...abiertos.keys()];
+    if (lista.length > 1) openFile(lista[(lista.indexOf(state.path) + paso + lista.length) % lista.length]);
+  }
+
+  // --- Sesión: pestañas, fichero activo y posición en cada uno. Nunca guarda texto.
+  const claveSesion = () => 'editor_sesion:' + state.raiz;
+  let sesionLista = false, sesTimer = null;
+  function guardarSesion() {
+    clearTimeout(sesTimer); sesTimer = null;
+    if (!sesionLista || !state.raiz) return;
+    recordarActual();
+    lsSet(claveSesion(), JSON.stringify({
+      activo: state.path, abiertos: [...abiertos].map(([path, e]) => ({ path, pos: e.pos || null })),
+    }));
+  }
+  function programarSesion() { if (!sesTimer) sesTimer = setTimeout(guardarSesion, 1000); }
+  async function restaurarSesion() {
+    let s = null;
+    try { s = JSON.parse(lsGet(claveSesion())); } catch (e) { /* sesión ilegible: se empieza de cero */ }
+    const num = (x) => Number.isFinite(x) && x >= 0;
+    for (const a of (s && Array.isArray(s.abiertos) ? s.abiertos : [])) {
+      if (!a || typeof a.path !== 'string' || abiertos.has(a.path)) continue;
+      const p = a.pos;
+      abiertos.set(a.path, { doc: null, hash: null, noUtf8: false, pos: p && num(p.l) && num(p.c) && num(p.top) ? p : null });
+    }
+    pintarAbiertos();
+    if (s && abiertos.has(s.activo) && !state.path) await openFile(s.activo);
+    sesionLista = true;
+    programarSesion();
+  }
+
+  async function openFile(path, linea, extra) {
+    path = normPath(path);
+    if (path === state.path) { if (linea) saltarALinea(linea, extra); return true; }
+    if (state.abriendo) return false;
+    state.abriendo = true; actualizarBloqueo();   // nada de lo tecleado puede perderse durante la carga
+    try {
+      if (!(await guardarSiSucio())) return false;   // cambio de fichero: guarda primero
+      const r = await api('GET', '/api/file?path=' + encodeURIComponent(path), undefined, T_FICHERO);
+      const previo = abiertos.get(path);
+      const borrado = r.status === 404 && !!(previo && previo.doc);   // aún tenemos su texto: se muestra
+      if (!r.ok && !borrado) {
+        if (r.status === 404 && previo) { abiertos.delete(path); pintarAbiertos(); programarSesion(); }
+        mensaje('No se pudo abrir ' + path + ': ' + errTxt(r), true);
+        return false;
+      }
+      if (r.ok) path = r.data.path || path;
+      if (path === state.path) { if (linea) saltarALinea(linea, extra); return true; }
+      recordarActual();
+      let e = abiertos.get(path);
+      if (!e) { e = { doc: null, hash: null, noUtf8: false, pos: null }; abiertos.set(path, e); }
+      const nuevo = !e.doc;
+      if (nuevo) { e.doc = docNuevo(r.data.text); e.hash = r.data.hash; marcasDeDocNuevo(path, e.doc); }
+      state.path = path;
+      state.noUtf8 = borrado ? e.noUtf8 : r.data.utf8 === false;
+      fallo(null);
+      mostrarDoc(e.doc);
+      if (!borrado && r.data.hash !== e.hash) {
+        cargarTexto(r.data.text, r.data.hash, true);
+        mensaje(path + ' había cambiado en disco y se ha actualizado.');
+      } else textoCargado(e.hash);
+      if (linea) saltarALinea(linea, extra);
+      else if (nuevo && e.pos) { cm.setCursor({ line: e.pos.l, ch: e.pos.c }); cm.scrollTo(null, e.pos.top); }
+      programarSesion();
+    } finally { state.abriendo = false; actualizarBloqueo(); }
+    cm.focus();
+    if (!state.noUtf8) await ofrecerBorrador();
+    return true;
+  }
+
+  // Devuelve true si no queda nada por guardar. auto: sin diálogos, solo el aviso fijo
+  async function guardar(auto) {
+    while (state.savingP) await state.savingP;
+    if (!state.path || state.noUtf8) return true;
+    if (!state.dirty) { if (!auto) mensaje('No hay cambios que guardar'); return true; }
+    const p = guardarInterno({ auto: !!auto });
+    state.savingP = p;
+    try { return await p; } finally { state.savingP = null; }
+  }
+
+  // Solo la llaman guardar() y resolverConflicto(): nunca debe esperar a state.savingP
+  async function guardarInterno({ auto, force }) {
+    clearTimeout(autoTimer);
+    const path = state.path, gen = cm.changeGeneration();
+    const r = await api('POST', '/api/file', { path, text: cm.getValue(), base_hash: state.hash, force: !!force }, T_FICHERO);
+    if (r.status === 409 && r.data.conflict) {
+      escribirBorrador();
+      fallo('conflicto', (r.data.borrado ? 'El fichero ya no existe en disco.' : 'El fichero cambió en disco y tienes cambios propios.')
+        + ' El autoguardado está en pausa.');
+      return auto ? false : resolverConflicto(r.data);
+    }
+    if (!r.ok) {
+      escribirBorrador();
+      const causa = r.status === 403 ? 'el servidor se ha reiniciado. Abre la dirección nueva que muestra la consola'
+        : r.status === 0 ? 'no hay conexión con el servidor' : errTxt(r);
+      fallo('error', 'No se está guardando en disco: ' + causa + '. ' + (state.sinBorrador
+        ? 'Tampoco se pudo crear un borrador: copia tu texto antes de cerrar.'
+        : 'Tu texto está en un borrador de este navegador.'));
+      return false;
+    }
+    state.hash = r.data.hash;
+    fallo(null);
+    $('aviso-disco').hidden = true;
+    if (cm.isClean(gen)) { marcarSucio(false); borrarBorrador(path); }
+    if (!auto) mensaje('Guardado ' + path);
+    refrescarCompletions();
+    cargarArbol();
+    programarTodos();
+    programarRecursos();
+    refrescarMeta();
+    return true;
+  }
+
+  async function resolverConflicto(d) {
+    if (state.conflictOpen) return false;
+    state.conflictOpen = true;
+    try {
+      const path = state.path;
+      const cuerpo = el('div', null, el('p', { text: d.borrado
+        ? path + ' se ha borrado o renombrado fuera del editor. Puedes volver a crearlo con tu texto.'
+        : 'Otro programa u otra pestaña ha cambiado ' + path + '. Elijas lo que elijas, se guarda una copia de la versión descartada en tools\\editor\\.respaldos.' }));
+      if (d.diff) cuerpo.append(el('p', { class: 'ayuda', text: '− en disco · + en el editor' }), el('pre', { text: d.diff }));
+      const elec = await dialogo(d.borrado ? 'El fichero ya no existe' : 'El fichero cambió en disco', cuerpo, [
+        { texto: 'Cancelar', valor: 'cancelar' },
+        d.borrado ? null : { texto: 'Recargar del disco', valor: 'recargar' },
+        { texto: d.borrado ? 'Volver a crearlo' : 'Sobrescribir', valor: 'sobrescribir', cls: 'peligro' },
+      ].filter(Boolean));
+      if (elec === 'recargar') return await recargarDelDisco();
+      if (elec === 'sobrescribir') return await guardarInterno({ force: true });
+      return false;
+    } finally { state.conflictOpen = false; }
+  }
+
+  // Sustituye el texto por el del disco; antes deja copia del propio y permite Ctrl+Z
+  async function recargarDelDisco() {
+    const path = state.path, antes = state.abriendo;   // puede llamarse desde openFile()
+    state.abriendo = true; actualizarBloqueo();
+    try {
+      if (state.dirty && !(await respaldar(path, cm.getValue()))) return false;
+      const r = await api('GET', '/api/file?path=' + encodeURIComponent(path), undefined, T_FICHERO);
+      if (!r.ok) { mensaje('No se pudo recargar: ' + errTxt(r), true); return false; }
+      const habia = state.dirty;
+      state.noUtf8 = r.data.utf8 === false;
+      cargarTexto(r.data.text, r.data.hash, true);
+      borrarBorrador(path);
+      fallo(null);
+      mensaje(habia ? 'Recargado del disco. Ctrl+Z recupera tu texto.' : 'Recargado del disco');
+      return true;
+    } finally { state.abriendo = antes; actualizarBloqueo(); }
+  }
+
+  // Autoguardado: 2,5 s después de dejar de escribir, con reintento cada 30 s.
+  // Con un conflicto pendiente se pausa hasta que el usuario lo resuelva.
+  let autoTimer = null;
+  const autoguardar = () => { if (state.dirty && state.fallo !== 'conflicto' && !state.savingP) guardar(true); };
+  function programarAutoguardado() {
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(autoguardar, 2500);
+  }
+  setInterval(autoguardar, 30000);
+  $('btn-reintentar').addEventListener('click', () => guardar());
+  window.addEventListener('pagehide', () => { escribirBorrador(); guardarSesion(); });
+  cm.on('cursorActivity', programarSesion);
+  cm.on('scroll', programarSesion);
+
+  // Sondeo de cambios en disco cada 5 s (nunca recarga en silencio)
+  setInterval(async () => {
+    const ocupado = () => state.savingP || state.conflictOpen || state.abriendo || state.fallo;
+    if (!state.path || ocupado()) return;
+    const path = state.path;
+    const r = await api('GET', '/api/filestat?path=' + encodeURIComponent(path), undefined, T_FICHERO);
+    if (path !== state.path || ocupado()) return;
+    if (r.status === 404) {
+      $('aviso-disco-texto').textContent = 'El fichero ya no existe en disco: se ha borrado o renombrado fuera del editor.';
+      $('btn-recargar-disco').hidden = true;
+      $('aviso-disco').hidden = false;
+      return;
+    }
+    if (r.ok && r.data.hash === state.hash) { $('aviso-disco').hidden = true; return; }
+    if (!r.ok || !r.data.hash) return;
+    $('aviso-disco-texto').textContent = state.dirty
+      ? 'El fichero cambió en disco y tienes cambios sin guardar; al guardar se te preguntará qué hacer.'
+      : 'El fichero cambió en disco.';
+    $('btn-recargar-disco').hidden = false;
+    $('aviso-disco').hidden = false;
+  }, 5000);
+
+  $('btn-recargar-disco').addEventListener('click', async () => {
+    while (state.savingP) await state.savingP;
+    if (!state.conflictOpen) recargarDelDisco();
+  });
+
+  $('btn-convertir').addEventListener('click', async () => {
+    const path = state.path;
+    const r = await api('POST', '/api/file', { path, text: cm.getValue(), base_hash: state.hash, convertir: true }, T_FICHERO);
+    if (!r.ok) { mensaje(r.data.conflict ? 'El fichero cambió en disco; vuelve a abrirlo.' : 'No se pudo convertir: ' + errTxt(r), true); return; }
+    state.hash = r.data.hash; state.noUtf8 = false;
+    actualizarBloqueo();
+    mensaje('Convertido a UTF-8. El original está en tools\\editor\\.respaldos.');
+  });
+
+  /* ===================== 6. Árbol de ficheros ===================== */
+  async function cargarArbol() {
+    const r = await api('GET', '/api/tree');
+    const cont = $('arbol');
+    if (!r.ok) { cont.textContent = 'Error: ' + errTxt(r); return; }
+    state.ficheros = r.data.files || [];
+    state.raiz = r.data.raiz || '';
+    state.tesis = !!r.data.tesis; state.nombre = r.data.nombre || ''; state.principal = r.data.principal || '';
+    $('nombre-proyecto').textContent = state.nombre;
+    document.title = state.nombre + ' · Editor LaTeX';
+    $('btn-compilar-solo').hidden = !state.tesis;
+    const abiertos = new Set([...cont.querySelectorAll('details[open]')].map((d) => d.dataset.grupo));
+    const conocidos = new Set([...cont.querySelectorAll('details')].map((d) => d.dataset.grupo));
+    const grupos = new Map();
+    for (const f of r.data.files || []) {
+      if (!grupos.has(f.grupo)) grupos.set(f.grupo, []);
+      grupos.get(f.grupo).push(f);
+    }
+    // si el foco estaba en un fichero o en un grupo del árbol, vuelve al equivalente tras repintar
+    const foco = document.activeElement;
+    const dePath = foco && cont.contains(foco) ? foco.dataset.path : null;
+    const deGrupo = foco && cont.contains(foco) && foco.tagName === 'SUMMARY' ? foco.parentElement.dataset.grupo : null;
+    cont.textContent = '';
+    for (const [g, files] of grupos) {
+      const det = el('details', { 'data-grupo': g });
+      if (abiertos.has(g) || !conocidos.has(g)) det.open = true;
+      det.append(el('summary', { text: g }));
+      for (const f of files) {
+        const cuentas = el('span', { class: 'cuentas' });
+        if (f.words != null) {
+          cuentas.append(el('span', { text: f.words + ' pal' }));
+          if (f.todos) cuentas.append(el('span', { class: 'con-todo', text: String(f.todos), title: f.todos + ' TODO pendientes' }));
+        }
+        const fila = activable(el('div', {
+          class: 'item-fichero' + (f.path === state.path ? ' activo' : ''),
+          'data-path': f.path, title: f.path, role: 'button', tabindex: '0',
+          'aria-current': f.path === state.path ? 'true' : null,
+        }, el('span', { text: f.path.split('/').pop() }), cuentas), () => openFile(f.path));
+        if (f.renombrable) {
+          fila.addEventListener('keydown', (e) => { if (e.key === 'F2') { e.preventDefault(); dialogoRenombrar(f.path); } });
+          fila.append(el('button', {
+            class: 'renombrar', title: 'Cambiar el nombre (F2)', 'aria-label': 'Cambiar el nombre de ' + f.path,
+            onclick: (e) => { e.stopPropagation(); dialogoRenombrar(f.path); },
+            onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); },   // que no abra el fichero
+          }, icono('i-lapiz')));
+        }
+        det.append(fila);
+      }
+      cont.append(det);
+    }
+    cont.append(el('button', { class: 'fichero-nuevo', onclick: () => dialogoNuevo() }, icono('i-mas'), state.tesis ? 'Nuevo capítulo…' : 'Nuevo fichero…'));
+    cont.dataset.cargado = '1';
+    const vuelta = dePath ? [...cont.querySelectorAll('.item-fichero')].find((n) => n.dataset.path === dePath)
+      : deGrupo ? [...cont.querySelectorAll('details')].find((d) => d.dataset.grupo === deGrupo)?.querySelector('summary') : null;
+    if (vuelta) vuelta.focus();
+  }
+  function actualizarArbolActivo() {
+    document.querySelectorAll('.item-fichero').forEach((n) => {
+      const act = n.dataset.path === state.path;
+      n.classList.toggle('activo', act);
+      if (act) n.setAttribute('aria-current', 'true'); else n.removeAttribute('aria-current');
+    });
+  }
+
+  /* ===================== 7. Autocompletado de comandos LaTeX ===================== */
+  // La lógica vive en static/autocomplete.js (window.TesisAutocomplete)
+  async function refrescarCompletions() {
+    const r = await api('GET', '/api/completions');
+    if (r.ok) state.completions = r.data || {};
+  }
+  window.TesisAutocomplete.instalar(cm, () => state.completions);
+
+  /* ===================== 8. Compilación ===================== */
+  function actualizarBotonSolo() {
+    const p = state.path || '';
+    $('btn-compilar-solo').disabled = !(/^(capitulos|apendices)\/.+\.tex$/.test(p));
+  }
+  function ocupadoBuild(v, cancelable) {
+    ['btn-compilar', 'btn-refs', 'btn-limpiar', 'btn-word', 'chk-sin-img'].forEach((id) => { $(id).disabled = v; });
+    $('btn-cancelar').hidden = !(v && cancelable);
+    $('btn-cancelar').disabled = false;
+    if (v) $('btn-compilar-solo').disabled = true; else actualizarBotonSolo();
+  }
+
+  // --- Visor (static/visor.mjs). Cada PDF recuerda su posición: el completo y el de cada capítulo suelto
+  const PDF = { v: null, listo: null, clave: '', pos: {}, timer: null };
+  const clavePdf = () => 'editor_pdf:' + state.raiz;
+  function iniciarVisor() {
+    PDF.listo = import('./visor.mjs').then((m) => {
+      PDF.v = m.crearVisor({
+        contenedor: $('visor-cont'),
+        alDobleClic: irAlCodigo,
+        alCambiar: () => {
+          const v = PDF.v;
+          if (!v) return;
+          if (document.activeElement !== $('pdf-pagina')) $('pdf-pagina').value = v.pagina;
+          $('pdf-total').textContent = '/ ' + v.paginas;
+          const op = $('pdf-zoom-otro');
+          op.hidden = !Number.isFinite(+v.escala);
+          op.textContent = v.porcentaje + ' %';
+          $('pdf-zoom').value = op.hidden ? v.escala : 'otro';
+          if (!PDF.timer) PDF.timer = setTimeout(guardarPosPdf, 1000);
+        },
+        alBuscar: ({ actual, total, sin }) => {
+          $('pdf-hallado').textContent = !$('pdf-q').value ? '' : sin || !total ? 'Sin resultados' : actual + ' de ' + total;
+        },
+      });
+    }).catch((e) => {
+      // Navegador sin soporte: el visor propio del navegador, sin saltos ni posición
+      mensaje('El visor no se pudo cargar (' + e.message + '). Se usa el del navegador.', true);
+      $('pdf-controles').classList.add('sin-visor');   // los controles se van; #pdf-info se queda
+      $('visor').replaceChildren(el('iframe', { id: 'pdf', title: 'PDF compilado' }));
+    });
+  }
+  function guardarPosPdf() {
+    clearTimeout(PDF.timer); PDF.timer = null;
+    if (!PDF.v || !state.raiz || !PDF.v.paginas || PDF.v.ocupado()) return;
+    PDF.pos[PDF.clave] = PDF.v.posicion();
+    lsSet(clavePdf(), JSON.stringify({ escala: PDF.v.escala, pos: PDF.pos }));
+  }
+  async function recargarPdf(info) {
+    await PDF.listo;
+    if (!PDF.v) { $('pdf').src = '/pdf?t=' + encodeURIComponent(TOKEN) + '&p=' + PROYECTO + '&v=' + Date.now(); return; }
+    guardarPosPdf();
+    const clave = (info && info.solo) || '', p = PDF.pos[clave];
+    try {
+      const num = (x) => Number.isFinite(x);
+      await PDF.v.abrir('/pdf?v=' + Date.now(), cabeceras(), p && num(p.pagina) && num(p.frac) ? p : null);
+      const primera = PDF.clave !== clave && !p;
+      PDF.clave = clave;
+      if (primera && clave && state.path === clave + '.tex') irAlPdf(true);   // capítulo suelto: directo a él
+    } catch (e) { mensaje('No se pudo mostrar el PDF: ' + e.message, true); }
+  }
+  // Código -> PDF (Ctrl+J)
+  async function irAlPdf(callado) {
+    if (!state.path || !PDF.v) return;
+    const c = cm.getCursor();
+    const r = await api('GET', '/api/synctex_ver?path=' + encodeURIComponent(state.path) + '&linea=' + (c.line + 1) + '&col=' + c.ch, undefined, T_FICHERO);
+    if (!r.ok) { if (!callado) mensaje(errTxt(r), true); return; }
+    if (!callado) { abrirPanel('panel'); mostrarPanel('pdf'); }
+    for (let i = 0; i < 60 && PDF.v.ocupado(); i++) await new Promise((ok) => setTimeout(ok, 50));   // aún se está montando
+    PDF.v.senalar(r.data);
+  }
+  // PDF -> código (doble clic). SyncTeX da la línea aproximada: se afina con la palabra pulsada
+  async function irAlCodigo({ pagina, x, y, palabra }) {
+    const r = await api('GET', '/api/synctex_editar?pagina=' + pagina + '&x=' + x.toFixed(2) + '&y=' + y.toFixed(2), undefined, T_FICHERO);
+    if (!r.ok) { mensaje(errTxt(r), true); return; }
+    if (!(await openFile(r.data.fichero))) return;
+    let linea = r.data.linea, extra = null;
+    if (/^[\p{L}\p{N}-]{3,}$/u.test(palabra)) {
+      for (let d = 0; d <= 20 && !extra; d++) {
+        const l = r.data.linea + (d % 2 ? (d + 1) / 2 : -d / 2);   // 0, +1, -1, +2, -2…
+        const i = l >= 1 && l <= cm.lineCount() ? cm.getLine(l - 1).indexOf(palabra) : -1;
+        if (i >= 0) { linea = l; extra = { col: i + 1, len: palabra.length }; }
+      }
+    }
+    saltarALinea(linea, extra);
+  }
+  function abrirBusquedaPdf() {
+    abrirPanel('panel');
+    mostrarPanel('pdf');
+    $('pdf-buscar').hidden = false;
+    $('pdf-q').focus(); $('pdf-q').select();
+  }
+  function cerrarBusquedaPdf() {
+    $('pdf-buscar').hidden = true; $('pdf-hallado').textContent = '';
+    if (PDF.v) PDF.v.cerrarBusqueda();
+    $('visor-cont').focus();
+  }
+  function iniciarControlesPdf() {
+    const con = (f) => () => { if (PDF.v) f(PDF.v); };
+    $('btn-pdf-ant').addEventListener('click', con((v) => { v.pagina--; }));
+    $('btn-pdf-sig').addEventListener('click', con((v) => { v.pagina++; }));
+    $('pdf-pagina').addEventListener('change', con((v) => { v.pagina = parseInt($('pdf-pagina').value, 10); $('pdf-pagina').value = v.pagina; }));
+    const zoom = (f) => con((v) => v.ponerEscala(String(Math.max(0.25, Math.min(5, v.porcentaje / 100 * f)).toFixed(2))));
+    $('btn-pdf-menos').addEventListener('click', zoom(1 / 1.15));
+    $('btn-pdf-mas').addEventListener('click', zoom(1.15));
+    $('pdf-zoom').addEventListener('change', con((v) => v.ponerEscala($('pdf-zoom').value)));
+    $('btn-pdf-buscar').addEventListener('click', () => ($('pdf-buscar').hidden ? abrirBusquedaPdf() : cerrarBusquedaPdf()));
+    $('btn-ir-pdf').addEventListener('click', () => irAlPdf());
+    $('pdf-q').addEventListener('input', con((v) => v.buscar($('pdf-q').value)));
+    $('pdf-q').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && PDF.v) { e.preventDefault(); PDF.v.buscar($('pdf-q').value, e.shiftKey, true); }
+      else if (e.key === 'Escape') { e.preventDefault(); cerrarBusquedaPdf(); }
+    });
+    window.addEventListener('pagehide', guardarPosPdf);
+  }
+
+  // Qué PDF se está viendo. anterior: la última compilación no llegó a producir otro
+  function pintarInfoPdf(info, anterior) {
+    const e = $('pdf-info');
+    e.classList.toggle('anterior', !!(info && anterior));
+    e.removeAttribute('title');
+    if (!info) { e.textContent = 'Todavía no hay ningún PDF.'; e.classList.add('larga'); return; }
+    const f = info.fecha ? new Date(info.fecha) : null;
+    const hoy = f && f.toDateString() === new Date().toDateString();
+    const cuando = f ? f.toLocaleString('es-ES', hoy ? { hour: '2-digit', minute: '2-digit' }
+      : { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+    // caso normal (completo, con imágenes, al día y de hoy): solo la hora, al final de la fila
+    const normal = !!hoy && !info.solo && !info.sin_imagenes && !anterior;
+    e.classList.toggle('larga', !normal);
+    if (normal) { e.textContent = cuando; e.title = 'PDF de las ' + cuando; return; }
+    e.textContent = 'PDF' + (cuando ? ' de las ' + cuando : '').replace('de las', hoy ? 'de las' : 'del')
+      + (info.solo ? ' · solo ' + info.solo.split('/').pop() : '')
+      + (info.sin_imagenes ? ' · sin imágenes' : '')
+      + (anterior ? ' · anterior a la última compilación' : '');
+  }
+
+  // Normaliza un elemento de la lista (cadena u objeto) a {fichero, linea, mensaje}
+  function normItem(it) {
+    if (typeof it === 'string') return { fichero: '', linea: 0, mensaje: it };
+    return {
+      fichero: normPath(it.fichero || it.file || ''),
+      linea: Number(it.linea || it.line || 0),
+      mensaje: it.mensaje || it.message || it.texto || it.clave || it.key || JSON.stringify(it),
+    };
+  }
+  const contar = (x) => (Array.isArray(x) ? x.length : (x == null ? 0 : x));
+
+  // --- Problemas de la última compilación: marcas en el margen (punto rojo para errores, ámbar para
+  // citas y referencias sin resolver) y salto con F8. El servidor da los tres como {fichero, linea, mensaje}.
+  // Cada uno lleva el LineHandle de su línea (h), que se mueve con las ediciones.
+  const PROB = { lista: [], i: -1 };
+  const GUTTER_BUILD = 'marcas-build';
+  const docAbierto = (doc) => { for (const e of abiertos.values()) if (e.doc === doc) return true; return false; };
+  // Línea de ahora: la del LineHandle si el documento sigue abierto y la línea existe; si no, la original
+  function lineaDe(p) {
+    const n = p.doc && p.h && docAbierto(p.doc) ? p.doc.getLineNumber(p.h) : null;
+    return n == null ? p.linea : n + 1;
+  }
+  function enlazar(p, doc) {
+    p.doc = null; p.h = null;
+    if (doc && p.linea >= 1 && p.linea <= doc.lineCount()) { p.doc = doc; p.h = doc.getLineHandle(p.linea - 1); }
+  }
+  // Un solo punto por línea: el peor color y los mensajes unidos
+  function pintarMarcas(doc) {
+    doc.clearGutter(GUTTER_BUILD);
+    const grupos = new Map();
+    for (const p of PROB.lista) {
+      if (p.doc !== doc || !p.h) continue;
+      const g = grupos.get(p.h) || { error: false, msgs: [] };
+      if (p.error) g.error = true;
+      if (!g.msgs.includes(p.mensaje)) g.msgs.push(p.mensaje);
+      grupos.set(p.h, g);
+    }
+    for (const [h, g] of grupos) {
+      if (doc.getLineNumber(h) == null) continue;   // la línea ya no existe
+      doc.setGutterMarker(h, GUTTER_BUILD, el('span', { class: 'marca-build ' + (g.error ? 'error' : 'aviso'), title: g.msgs.join('\n') }));
+    }
+  }
+  // Tras una compilación terminada: todo de nuevo, en todos los documentos abiertos.
+  // Lista única: errores, luego citas y luego referencias sin resolver (solo los que tienen fichero y línea)
+  function marcarBuild() {
+    const b = state.lastBuild;
+    PROB.lista = [];
+    for (const e of abiertos.values()) if (e.doc) e.doc.clearGutter(GUTTER_BUILD);
+    if (b) {
+      for (const [items, error] of [[b.errores, true], [b.citas_indefinidas, false], [b.refs_indefinidas, false]]) {
+        for (const it of items || []) {
+          const n = normItem(it);
+          if (!n.fichero || !(n.linea > 0)) continue;
+          const p = { fichero: n.fichero, linea: n.linea, mensaje: n.mensaje, doc: null, h: null, error, item: it };
+          const e = abiertos.get(n.fichero);
+          enlazar(p, e && e.doc);
+          PROB.lista.push(p);
+        }
+      }
+    }
+    PROB.i = -1;
+    for (const e of abiertos.values()) if (e.doc) pintarMarcas(e.doc);
+  }
+  // Al crearse el documento de un fichero que se abre: enlaza solo los de ese fichero (PROB.i no cambia)
+  function marcasDeDocNuevo(path, doc) {
+    if (!state.lastBuild) return;
+    for (const p of PROB.lista) if (p.fichero === path) enlazar(p, doc);
+    pintarMarcas(doc);
+  }
+  // F8 / Mayús+F8: al problema siguiente o anterior, con vuelta
+  async function irAProblema(paso) {
+    if (!state.lastBuild) { mensaje('Aún no se ha compilado.'); return; }
+    const n = PROB.lista.length;
+    if (!n) { mensaje('Sin errores en la última compilación.'); return; }
+    PROB.i = PROB.i < 0 ? (paso > 0 ? 0 : n - 1) : (PROB.i + paso + n) % n;
+    const p = PROB.lista[PROB.i], pos = PROB.i + 1;
+    if (await openFile(p.fichero, lineaDe(p))) mensaje(pos + ' de ' + n + ' · ' + p.mensaje, true);
+  }
+
+  async function compilar(solo, limpiar) {
+    if (!(await guardarSiSucio())) { mensaje('No se compila: el fichero no está guardado.', true); return false; }
+    ocupadoBuild(true, true);
+    estadoBuild(limpiar ? 'Compilando de cero…' : 'Compilando…', 'activo');
+    const only = solo ? state.path.replace(/\.tex$/, '') : null;
+    const r = await api('POST', '/api/build', { only, limpiar: !!limpiar, sin_imagenes: $('chk-sin-img').checked });
+    ocupadoBuild(false);
+    if (!r.ok) { estadoBuild(errTxt(r), 'error'); abrirPanel('panel', true); mostrarPanel('build'); return false; }
+    const d = r.data;
+    pintarInfoPdf(d.pdf, !d.ok);
+    if (d.cancelado) { estadoBuild('Compilación cancelada'); return false; }
+    state.lastBuild = d;
+    marcarBuild();
+    const sueltas = contar(d.citas_indefinidas) + contar(d.refs_indefinidas);
+    const seg = (d.segundos || 0).toFixed(1) + ' s';
+    if (d.ok) {
+      estadoBuild(d.paginas + ' pág · ' + seg + ' · overfull ' + contar(d.overfull)
+        + (sueltas ? ' · ' + sueltas + (sueltas === 1 ? ' cita o referencia sin resolver' : ' citas o referencias sin resolver') : '')
+        + (d.solo ? ' (solo capítulo)' : '') + (d.pdf && d.pdf.sin_imagenes ? ' (sin imágenes)' : ''), sueltas ? 'aviso' : 'ok', true);
+      recargarPdf(d.pdf);   // si falla no se recarga: se sigue viendo el anterior, en la misma página
+    } else {
+      const n = contar(d.errores);
+      estadoBuild(n + (n === 1 ? ' error' : ' errores') + ' · ' + seg, 'error', true);
+    }
+    pintarLista();
+    if (d.ok && !sueltas) mostrarPanel('pdf');
+    else { abrirPanel('panel', true); mostrarPanel('build'); }   // con errores no se sale de la concentración
+    return !!d.ok;
+  }
+
+  // Word: primero se compila, porque los números de figuras, tablas y secciones salen del PDF
+  async function exportarWord() {
+    if (!(await compilar(false))) { mensaje('No se ha exportado a Word: antes tiene que compilar.', true); return; }
+    ocupadoBuild(true, true);
+    estadoBuild('Exportando a Word…', 'activo');
+    const r = await api('POST', '/api/word');
+    ocupadoBuild(false);
+    const d = r.data;
+    if (d.cancelado) { estadoBuild('Exportación cancelada'); return; }
+    if (!r.ok || !d.ok) { estadoBuild('Word: ' + (r.ok ? d.error : errTxt(r)), 'error', true); abrirPanel('panel', true); mostrarPanel('build'); return; }
+    const f = await fetch('/api/word', { headers: cabeceras() }).catch(() => null);
+    if (!f || !f.ok) { estadoBuild('Word: no se pudo descargar build/tesis.docx', 'error', true); abrirPanel('panel', true); mostrarPanel('build'); return; }
+    const url = URL.createObjectURL(await f.blob());
+    el('a', { href: url, download: (state.tesis ? 'tesis' : state.nombre) + '.docx' }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    const n = contar(d.avisos);
+    state.lastWord = d.avisos;
+    pintarLista();
+    estadoBuild('Word descargado' + (n ? ' · ' + n + (n === 1 ? ' aviso' : ' avisos') : ''), 'ok', true);
+    if (n) { abrirPanel('panel', true); mostrarPanel('build'); }
+  }
+
+  async function comprobarRefs() {
+    if (!(await guardarSiSucio())) return;
+    ocupadoBuild(true);
+    estadoBuild('Comprobando referencias…', 'activo');
+    const r = await api('POST', '/api/check_refs');
+    ocupadoBuild(false);
+    if (!r.ok) { estadoBuild('Referencias: ' + errTxt(r)); abrirPanel('panel'); mostrarPanel('build'); return; }
+    state.lastRefs = r.data;
+    const n = contar(r.data.problemas);
+    estadoBuild('Referencias: ' + (n ? n + (n === 1 ? ' problema' : ' problemas') : 'sin problemas'));
+    pintarLista();
+    abrirPanel('panel');
+    mostrarPanel('build');
+  }
+
+  function entrada(it, clase) {
+    const n = normItem(it);
+    const clic = !!(n.fichero && n.linea > 0);
+    const donde = n.fichero ? n.fichero + (n.linea ? ':' + n.linea : '') : '';
+    const fila = el('div', {
+      class: 'entrada ' + clase + (clic ? ' clic' : ''),
+      role: clic ? 'button' : null, tabindex: clic ? '0' : null,
+    }, donde ? el('span', { class: 'donde', text: donde }) : null, el('span', { text: n.mensaje }));
+    // si el problema está en PROB.lista, la línea es la de ahora (las ediciones la mueven)
+    return clic ? activable(fila, () => {
+      const p = PROB.lista.find((x) => x.item === it);
+      openFile(n.fichero, p ? lineaDe(p) : n.linea);
+    }) : fila;
+  }
+  function seccion(titulo, items, clase, plegar) {
+    if (!items || !items.length) return null;
+    const cuerpo = items.map((it) => entrada(it, clase));
+    if (plegar && items.length > 20) {
+      return el('details', null, el('summary', { text: titulo + ' (' + items.length + ')' }), cuerpo);
+    }
+    return el('div', null, el('h4', { text: titulo + ' (' + items.length + ')' }), cuerpo);
+  }
+  function pintarLista() {
+    const c = $('lista-build'); c.textContent = '';
+    const b = state.lastBuild;
+    if (b) {
+      c.append(...[
+        seccion('Errores', b.errores, 'error', false),
+        seccion('Citas indefinidas', b.citas_indefinidas, 'error', false),
+        seccion('Referencias indefinidas', b.refs_indefinidas, 'error', false),
+        seccion('Avisos', b.avisos, 'aviso', true),
+      ].filter(Boolean));
+    }
+    const w = seccion('Exportación a Word: revisa esto', state.lastWord, 'aviso', true);
+    if (w) c.append(w);
+    const rf = state.lastRefs;
+    actualizarInsignia();
+    if (rf) {
+      if (rf.ok && !(rf.problemas || []).length) c.append(el('h4', null, icono('i-check'), ' Comprobar refs: sin problemas'));
+      else { const s = seccion('Comprobar refs: problemas', rf.problemas || [], 'error', false); if (s) c.append(s); }
+    }
+  }
+
+  $('btn-compilar').addEventListener('click', () => compilar(false));
+  $('btn-compilar-solo').addEventListener('click', () => compilar(true));
+  $('btn-limpiar').addEventListener('click', () => compilar(false, true));
+  $('btn-cancelar').addEventListener('click', async () => {
+    $('btn-cancelar').disabled = true;
+    estadoBuild('Cancelando…', 'activo');
+    const r = await api('POST', '/api/build_cancel');
+    if (!r.ok) { $('btn-cancelar').disabled = false; mensaje('No se pudo cancelar: ' + errTxt(r), true); }
+  });
+  $('btn-refs').addEventListener('click', comprobarRefs);
+  $('btn-word').addEventListener('click', exportarWord);
+  $('btn-sumatra').addEventListener('click', async () => {
+    const r = await api('POST', '/api/sumatra');
+    if (!r.ok) mensaje('SumatraPDF: ' + errTxt(r), true);
+  });
+
+  /* ===================== 10. Herramientas: tabla y figura ===================== */
+  function campo(id, etiqueta, ph) {
+    return el('label', { class: 'campo' }, etiqueta, el('input', { type: 'text', id, placeholder: ph || '' }));
+  }
+  function insertarEnCursor(snippet) {
+    if (cm.getOption('readOnly')) {
+      mensaje('No se ha insertado: abre un fichero editable. Lo tienes en «Figuras y tablas».', true);
+      return;
+    }
+    cm.replaceSelection(snippet);
+    cm.focus();
+    mensaje('Insertado.');
+  }
+
+  // En la tesis, el capítulo abierto viene ya escrito
+  function campoCap(id, ej) {
+    const c = campo(id, state.tesis ? 'Capítulo (NN)' : 'Subcarpeta capNN: dos dígitos (opcional)', state.tesis ? ej : '');
+    if (state.tesis) c.querySelector('input').value = capDeFichero(state.path).replace(/^cap/, '');
+    return c;
+  }
+  async function dialogoTabla() {
+    const cuerpo = el('div', null,
+      campo('t-origen', 'Ruta absoluta del .csv / .xlsx', 'C:\\datos\\resultados.csv'),
+      campoCap('t-cap', '04'),
+      campo('t-nombre', 'Nombre', 'resultados'),
+      campo('t-label', 'Label (opcional)', 'tab:resultados'),
+      campo('t-dec', 'Decimales (opcional)', ''),
+      el('label', { class: 'campo fila' }, el('input', { type: 'checkbox', id: 't-si' }), 'Usar siunitx'));
+    let resultado = null;
+    await dialogo('Tabla desde CSV/Excel', cuerpo, [
+      { texto: 'Cancelar', valor: 'no' },
+      {
+        texto: 'Generar e insertar', valor: 'ok', cls: 'primario',
+        alPulsar: async () => {
+          const dec = $('t-dec').value.trim();
+          const body = {
+            origen: $('t-origen').value.trim(), capitulo: $('t-cap').value.trim(), nombre: $('t-nombre').value.trim(),
+            decimales: dec === '' ? null : parseInt(dec, 10), siunitx: $('t-si').checked,
+          };
+          const lab = $('t-label').value.trim();
+          if (lab) body.label = lab;
+          const r = await api('POST', '/api/table', body);
+          if (!r.ok) { errorDialogo(errTxt(r)); return false; }
+          resultado = r.data;
+          return true;
+        },
+      },
+    ]);
+    if (resultado) { insertarEnCursor(resultado.insertar); cargarRecursos(); }
+  }
+
+  async function dialogoFigura() {
+    const cuerpo = el('div', null,
+      el('p', { class: 'ayuda', text: 'El script recibe la ruta de salida del PDF como primer argumento (y en FIGURA_SALIDA).' }),
+      campo('f-script', 'Ruta absoluta del script .py', 'C:\\scripts\\mapa.py'),
+      campoCap('f-cap', '03'),
+      campo('f-nombre', 'Nombre', 'mapa'));
+    let resultado = null;
+    await dialogo('Figura desde script', cuerpo, [
+      { texto: 'Cancelar', valor: 'no' },
+      {
+        texto: 'Generar e insertar', valor: 'ok', cls: 'primario',
+        alPulsar: async () => {
+          const body = { script: $('f-script').value.trim(), capitulo: $('f-cap').value.trim(), nombre: $('f-nombre').value.trim() };
+          errorDialogo('');
+          let r = await api('POST', '/api/figure', body);
+          if (r.status === 428) {   // falta el intérprete de Python para figuras
+            const py = prompt('Ruta del intérprete de Python para las figuras (python.exe):');
+            if (!py) { errorDialogo('Hace falta la ruta del intérprete de Python.'); return false; }
+            const c = await api('POST', '/api/config', { python_figuras: py.trim() });
+            if (!c.ok) { errorDialogo('Config: ' + errTxt(c)); return false; }
+            r = await api('POST', '/api/figure', body);
+          }
+          if (r.status === 409 && r.data.existe) {
+            if (!confirm(r.data.error + '. ¿Quieres reemplazarla?')) return false;
+            r = await api('POST', '/api/figure', { ...body, sobrescribir: true });
+          }
+          if (!r.ok) {
+            const extra = r.data.salida || r.data.stderr || r.data.stdout || '';
+            errorDialogo(errTxt(r) + (extra ? '\n' + extra : ''));
+            return false;
+          }
+          resultado = r.data;
+          return true;
+        },
+      },
+    ]);
+    if (resultado) { insertarEnCursor(resultado.insertar); cargarRecursos(); }
+  }
+  $('btn-tabla').addEventListener('click', dialogoTabla);
+  $('btn-figura').addEventListener('click', dialogoFigura);
+
+  /* ===================== 12. Guardar versión (git commit de los ficheros elegidos) ===================== */
+  async function dialogoVersion() {
+    if (!(await guardarSiSucio())) return;
+    const r = await api('GET', '/api/git_cambios');
+    if (!r.ok) { mensaje('No se pudieron leer los cambios: ' + errTxt(r), true); return; }
+    if (r.data.sin_git) {
+      const si = await dialogo('Este proyecto no guarda versiones todavía',
+        el('p', { text: 'Puedes crear su historial con git, en la propia carpeta del proyecto. No se sube nada a internet.' }),
+        [{ texto: 'Cancelar', valor: false }, { texto: 'Crear historial', valor: true, cls: 'primario' }]);
+      if (!si) return;
+      const g = await api('POST', '/api/git_iniciar');
+      if (!g.ok) { mensaje(errTxt(g), true); return; }
+      return dialogoVersion();
+    }
+    const cambios = r.data.cambios || [];
+    if (!cambios.length) { mensaje('No hay cambios desde la última versión.'); return; }
+    const msg = el('input', { type: 'text', id: 'v-mensaje', placeholder: 'Qué has cambiado', autocomplete: 'off' });
+    const casillas = [];
+    const grupo = (titulo, items) => {
+      if (!items.length) return null;
+      const propias = items.map((c) => {
+        const caja = el('input', { type: 'checkbox' });
+        caja.checked = c.tesis;
+        casillas.push({ caja, ruta: c.ruta });
+        return { caja, fila: el('label', { class: 'campo fila' }, caja,
+          el('span', { class: 'v-ruta', text: c.ruta }),
+          el('span', { class: 'ayuda', text: c.estado + (c.bytes == null ? '' : ' · ' + tamanoLegible(c.bytes)) })) };
+      });
+      const todas = el('input', { type: 'checkbox' });
+      todas.checked = items[0].tesis;
+      todas.addEventListener('change', () => propias.forEach((p) => { p.caja.checked = todas.checked; }));
+      return el('fieldset', { class: 'v-grupo' },
+        el('legend', null, el('label', null, todas, ' ' + titulo + ' (' + items.length + ')')), propias.map((p) => p.fila));
+    };
+    let hecha = false;
+    await dialogo('Guardar versión', el('div', null,
+      el('label', { class: 'campo' }, 'Mensaje de la versión', msg),
+      grupo(state.tesis ? 'Tesis' : 'Proyecto', cambios.filter((c) => c.tesis)),
+      grupo('Otros ficheros', cambios.filter((c) => !c.tesis)),
+      el('p', { class: 'ayuda', text: 'Solo se guardan los ficheros marcados. Es un commit local: no se hace push.' })), [
+      { texto: 'Cancelar', valor: 'no' },
+      {
+        texto: 'Guardar versión', valor: 'ok', cls: 'primario',
+        alPulsar: async () => {
+          const rutas = casillas.filter((c) => c.caja.checked).map((c) => c.ruta);
+          if (!msg.value.trim()) { errorDialogo('Escribe un mensaje.'); return false; }
+          if (!rutas.length) { errorDialogo('Marca al menos un fichero.'); return false; }
+          const c = await api('POST', '/api/git_commit', { mensaje: msg.value.trim(), rutas });
+          if (!c.ok || !c.data.ok) { errorDialogo(c.ok ? (c.data.salida || 'git no pudo crear la versión') : errTxt(c)); return false; }
+          hecha = true;
+          return true;
+        },
+      },
+    ]);
+    if (hecha) mensaje('Versión guardada: ' + msg.value.trim());
+  }
+  $('btn-version').addEventListener('click', dialogoVersion);
+
+  /* ===================== 12a. Historial, ficheros nuevos, renombrar y ZIP ===================== */
+  const cuando = (s) => new Date(s * 1000).toLocaleString('es-ES', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  function pintarDiferencias(cont, d) {
+    cont.textContent = '';
+    if (!d.filas) { cont.append(el('p', { text: 'El fichero es demasiado grande para mostrar las diferencias, pero se puede restaurar.' })); return; }
+    if (!d.filas.length) { cont.append(el('p', { text: 'Igual que el texto actual.' })); return; }
+    const clase = { '+': ' mas', '-': ' menos', '@': ' zona', ' ': '' };
+    for (const [signo, trozos] of d.filas) {
+      cont.append(el('div', { class: 'dif' + clase[signo] }, signo === '@' ? '' : (signo === '-' ? '−' : signo) + ' ',
+        trozos.map(([t, cambia]) => (cambia ? el('b', { text: t }) : t))));
+    }
+    if (d.recortado) cont.append(el('p', { text: 'Hay más diferencias que no se muestran.' }));
+    cont.scrollTop = 0;
+  }
+  async function dialogoHistorial() {
+    if (!state.path) { mensaje('Abre un fichero para ver su historial.', true); return; }
+    if (!(await guardarSiSucio())) return;
+    const path = state.path, ruta = '?path=' + encodeURIComponent(path);
+    const r = await api('GET', '/api/historial' + ruta);
+    if (!r.ok) { mensaje(errTxt(r), true); return; }
+    if (!r.data.entradas.length) { mensaje('Este fichero no tiene versiones anteriores todavía.'); return; }
+    let elegida = null, pedido = 0;
+    const dif = el('div', { class: 'hist-dif', tabindex: '0', 'aria-label': 'Diferencias' });
+    const lista = el('div', { class: 'hist-lista' });
+    const ver = async (e, boton) => {
+      const n = ++pedido;
+      elegida = null;
+      lista.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b === boton ? 'true' : 'false'));
+      const v = await api('GET', '/api/historial_ver' + ruta + '&id=' + encodeURIComponent(e.id));
+      if (n !== pedido) return;   // ya se ha elegido otra
+      errorDialogo(v.ok ? '' : errTxt(v));
+      if (!v.ok) { dif.textContent = ''; return; }
+      elegida = { ...e, texto: v.data.texto };
+      pintarDiferencias(dif, v.data);
+    };
+    for (const e of r.data.entradas) {
+      const b = el('button', { type: 'button', 'aria-pressed': 'false', title: e.texto }, el('span', { class: 'ini-txt' },
+        el('b', { text: e.texto }), el('small', { text: cuando(e.fecha) })));
+      b.addEventListener('click', () => ver(e, b));
+      lista.append(b);
+    }
+    const p = dialogo('Historial de ' + path, el('div', null,
+      el('p', { class: 'ayuda', text: '− estaba en la versión elegida · + está ahora. Restaurar cambia solo este fichero, guarda antes una copia del actual y se puede deshacer con Ctrl+Z.' }),
+      el('div', { class: 'hist' }, lista, dif)), [
+      { texto: 'Cerrar', valor: 'no' },
+      { texto: 'Restaurar esta versión', valor: 'si', cls: 'primario', alPulsar: async () => {
+        if (!elegida) { errorDialogo('Elige una versión.'); return false; }
+        const c = await api('POST', '/api/copia', { path });
+        if (!c.ok) { errorDialogo('No se restaura, porque no se pudo copiar el texto actual: ' + errTxt(c)); return false; }
+        return true;
+      } }], true);
+    ver(r.data.entradas[0], lista.firstChild);
+    if ((await p) !== 'si' || state.path !== path) return;
+    if (cm.getOption('readOnly')) { mensaje('Este fichero es de solo lectura: conviértelo antes a UTF-8.', true); return; }
+    const pos = cm.getCursor();
+    cm.replaceRange(elegida.texto, { line: 0, ch: 0 }, { line: cm.lastLine(), ch: cm.getLine(cm.lastLine()).length });
+    cm.setCursor(pos);
+    if (!state.dirty || await guardar()) mensaje('Restaurada la versión del ' + cuando(elegida.fecha) + '. Ctrl+Z la deshace.');
+  }
+  $('btn-historial').addEventListener('click', dialogoHistorial);
+
+  // Tras un cambio en disco hecho por la propia app: el fichero abierto se relee sin avisos
+  async function trasEstructura(cambiados) {
+    if (state.path && cambiados.includes(state.path)) await recargarDelDisco();
+    await cargarArbol();
+    refrescarCompletions(); programarTodos(); refrescarMeta();
+  }
+  async function dialogoNuevo() {
+    if (!(await guardarSiSucio())) return;
+    const ap = el('input', { type: 'checkbox' }), inc = el('input', { type: 'checkbox' });
+    inc.checked = true;
+    const cuerpo = state.tesis
+      ? el('div', null, campo('n-titulo', 'Título', 'Título del capítulo'), el('label', { class: 'campo fila' }, ap, 'Es un apéndice'),
+        el('p', { class: 'ayuda', text: 'Se crea al final, con el número o la letra siguiente, y se añade a ' + state.principal + '.' }))
+      : el('div', null, campo('n-ruta', 'Nombre (con / para ponerlo en una carpeta)', 'secciones/metodo'),
+        el('label', { class: 'campo fila' }, inc, 'Incluirlo al final de ' + state.principal));
+    let creado = null;
+    await dialogo(state.tesis ? 'Nuevo capítulo' : 'Nuevo fichero', cuerpo, [{ texto: 'Cancelar', valor: 'no' },
+      { texto: 'Crear', valor: 'si', cls: 'primario', alPulsar: async () => {
+        const r = await api('POST', '/api/fichero_nuevo', state.tesis
+          ? { titulo: $('n-titulo').value, apendice: ap.checked } : { ruta: $('n-ruta').value, incluir: inc.checked });
+        if (!r.ok) { errorDialogo(errTxt(r)); return false; }
+        creado = r.data.path;
+        return true;
+      } }]);
+    if (!creado) return;
+    await trasEstructura([state.principal]);
+    await openFile(creado);
+    cm.setCursor({ line: cm.lastLine(), ch: 0 });
+  }
+  async function dialogoRenombrar(path) {
+    if (!path || !(await guardarSiSucio())) return;
+    const inp = campo('r-nombre', 'Nombre nuevo', '');
+    inp.querySelector('input').value = path.split('/').pop().replace(/\.tex$/i, '');
+    let hecho = null;
+    await dialogo('Cambiar el nombre de ' + path, el('div', null, inp,
+      el('p', { class: 'ayuda', text: 'Cambia el fichero y las órdenes \\include e \\input que lo usan. El título del capítulo no cambia.' })), [
+      { texto: 'Cancelar', valor: 'no' },
+      { texto: 'Cambiar nombre', valor: 'si', cls: 'primario', alPulsar: async () => {
+        const r = await api('POST', '/api/renombrar', { path, nuevo: $('r-nombre').value });
+        if (!r.ok) { errorDialogo(errTxt(r)); return false; }
+        hecho = r.data;
+        return true;
+      } }]);
+    if (!hecho) return;
+    const pestanas = [...abiertos];
+    abiertos.clear();
+    for (const [k, v] of pestanas) abiertos.set(k === path ? hecho.path : k, v);
+    if (state.path === path) {
+      state.path = hecho.path;
+      $('nombre-fichero').textContent = $('estado-fichero').textContent = hecho.path;
+      actualizarBotonSolo();
+    }
+    pintarAbiertos(); programarSesion();
+    await trasEstructura(hecho.cambiados.map((c) => (c === path ? hecho.path : c)));
+    mensaje('Ahora se llama ' + hecho.path + (hecho.cambiados.length ? '. Actualizado: ' + hecho.cambiados.join(', ') : ''));
+  }
+  $('btn-zip').addEventListener('click', async () => {
+    if (!(await guardarSiSucio())) return;
+    const f = await fetch('/api/zip', { headers: cabeceras() }).catch(() => null);
+    if (!f || !f.ok) { mensaje('No se pudo crear el ZIP: ' + (f ? (await f.json().catch(() => ({}))).error || f.status : 'sin conexión'), true); return; }
+    const url = URL.createObjectURL(await f.blob());
+    el('a', { href: url, download: state.nombre + '.zip' }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    mensaje('ZIP descargado');
+  });
+
+  /* ===================== 12b. Interfaz: tema, paneles, separadores, barra de estado ===================== */
+  // Tema claro/oscuro: el atributo ya lo puso el script inline de <head>
+  function iniciarTema() {
+    const raiz = document.documentElement;
+    const pintar = () => {
+      const oscuro = raiz.getAttribute('data-tema') === 'oscuro';
+      // el icono muestra el tema al que se cambiará
+      $('icono-tema').setAttribute('href', oscuro ? '#i-sol' : '#i-luna');
+    };
+    pintar();
+    $('btn-tema').addEventListener('click', () => {
+      const nuevo = raiz.getAttribute('data-tema') === 'oscuro' ? 'claro' : 'oscuro';
+      raiz.setAttribute('data-tema', nuevo);
+      try { localStorage.setItem('editor_tema', nuevo); } catch (e) { /* sin almacenamiento */ }
+      pintar();
+      cm.refresh();
+    });
+  }
+
+  // Panel derecho con pestañas PDF / Compilación
+  function mostrarPanel(nombre) {
+    document.querySelectorAll('.ptabs button').forEach((b) => {
+      const act = b.dataset.panel === nombre;
+      b.classList.toggle('activa', act);
+      b.setAttribute('aria-selected', act ? 'true' : 'false');
+      b.tabIndex = act ? 0 : -1;
+    });
+    for (const n of ['pdf', 'build']) $('panel-' + n).hidden = n !== nombre;
+  }
+  function iniciarPestanasPanel() {
+    document.querySelectorAll('.ptabs button').forEach((b) =>
+      b.addEventListener('click', () => mostrarPanel(b.dataset.panel)));
+    flechasTabs(document.querySelector('.ptabs'), (b) => { mostrarPanel(b.dataset.panel); b.focus(); });
+    mostrarPanel('pdf');   // fija el tabindex móvil
+  }
+  // Insignia con el número de problemas de la última compilación
+  function actualizarInsignia() {
+    const b = state.lastBuild, i = $('ptab-build-n');
+    const n = b ? contar(b.errores) + contar(b.citas_indefinidas) + contar(b.refs_indefinidas) : 0;
+    i.hidden = !b;
+    i.textContent = n ? String(n) : '';
+    if (n) { i.removeAttribute('role'); i.removeAttribute('aria-label'); }
+    else { i.append(icono('i-check')); i.setAttribute('role', 'img'); i.setAttribute('aria-label', 'sin problemas'); }
+    i.className = 'insignia' + (n ? '' : ' ok');
+  }
+
+  // --- Menús desplegables (Insertar, Más acciones)
+  const CERRAR_MENUS = [];
+  const cerrarMenus = () => CERRAR_MENUS.forEach((f) => f(false));
+  function iniciarMenu(boton, menu) {
+    const opciones = () => [...menu.querySelectorAll('[role=menuitem],[role=menuitemcheckbox]')].filter((n) => !n.disabled);
+    const abierto = () => !menu.hidden;
+    function colocar() {
+      const r = boton.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
+      menu.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w)) + 'px';
+      menu.style.top = Math.max(8, Math.min(window.innerHeight - h - 8, r.bottom + 4)) + 'px';
+    }
+    // devolverFoco: al botón; si el foco estaba dentro del menú, vuelve siempre
+    function cerrar(devolverFoco) {
+      if (!abierto()) return;
+      const dentro = menu.contains(document.activeElement);
+      menu.hidden = true;
+      boton.setAttribute('aria-expanded', 'false');
+      if (devolverFoco || dentro) boton.focus();
+    }
+    function abrir() {
+      if (boton.disabled) return;
+      menu.hidden = false;
+      boton.setAttribute('aria-expanded', 'true');
+      colocar();
+      const ops = opciones();
+      if (ops.length) ops[0].focus();
+    }
+    CERRAR_MENUS.push(cerrar);
+    boton.addEventListener('click', () => (abierto() ? cerrar(true) : abrir()));
+    boton.addEventListener('keydown', (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); if (!abierto()) abrir(); }
+      else if (e.key === 'Escape' && abierto()) { e.preventDefault(); e.stopPropagation(); cerrar(true); }
+    });
+    menu.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cerrar(true); return; }
+      if (e.key === 'Tab') { cerrar(true); return; }   // el Tab sigue desde el botón
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const ops = opciones(), i = ops.indexOf(document.activeElement), n = ops.length;
+      if (!n) return;
+      const j = e.key === 'ArrowDown' ? (i + 1) % n : e.key === 'ArrowUp' ? (i - 1 + n) % n
+        : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
+      if (j >= 0) { e.preventDefault(); ops[j].focus(); }
+      else if (e.key === 'Enter' && e.target.type === 'checkbox') { e.preventDefault(); e.target.click(); }   // no cierra el menú
+    });
+    // La opción pulsada cierra el menú y el foco vuelve al botón antes de que corra su manejador:
+    // un diálogo posterior devuelve el foco al botón. Con el menú cerrado (paleta) no hace nada.
+    menu.addEventListener('click', (e) => {
+      if (!abierto()) return;
+      const b = e.target.closest('button');
+      if (b && menu.contains(b)) cerrar(true);
+    }, true);
+    document.addEventListener('mousedown', (e) => { if (abierto() && !menu.contains(e.target) && !boton.contains(e.target)) cerrar(false); });
+    window.addEventListener('blur', () => cerrar(false));
+    window.addEventListener('resize', () => cerrar(false));
+  }
+  // Punto de acento en «Más acciones» mientras «Sin imágenes» está activado
+  function pintarMas() {
+    const on = $('chk-sin-img').checked, t = 'Más acciones' + (on ? ' (sin imágenes activado)' : '');
+    $('btn-mas').classList.toggle('con-aviso', on);
+    $('btn-mas').title = t;
+    $('btn-mas').setAttribute('aria-label', t);
+  }
+  function iniciarMenus() {
+    iniciarMenu($('btn-insertar'), $('menu-insertar'));
+    iniciarMenu($('btn-mas'), $('menu-mas'));
+    $('chk-sin-img').addEventListener('change', pintarMas);
+    pintarMas();
+  }
+
+  // --- Plegar paneles (F2) y modo concentración (F1)
+  // Estado en localStorage: {ancho:{arbol,panel}, estrecho:{arbol,panel}}; «estrecho» es una ventana de menos de 1100 px
+  const CLAVE_PLEGADO = 'editor_plegado';
+  const LADOS = {
+    arbol: { clase: 'sin-arbol', aside: 'columna-izq', sep: 'sep-1', boton: 'btn-plegar-izq', icono: 'icono-plegar-izq', nombre: 'izquierdo', atajo: 'Alt+1', cierra: 'i-izq', abre: 'i-der' },
+    panel: { clase: 'sin-panel', aside: 'panel-derecho', sep: 'sep-2', boton: 'btn-plegar-der', icono: 'icono-plegar-der', nombre: 'derecho', atajo: 'Alt+2', cierra: 'i-der', abre: 'i-izq' },
+  };
+  // plegado: lo que se ve ahora (puede llevar despliegues pasajeros, que no se guardan); guardado: lo de localStorage
+  const PLEG = { modo: 'ancho', guardado: null, plegado: { arbol: false, panel: false }, aplicar: () => {} };
+  const modoAncho = () => (window.innerWidth < 1100 ? 'estrecho' : 'ancho');
+  const enConcentracion = () => document.body.classList.contains('concentrado');
+  const ocultoLado = (cual) => PLEG.plegado[cual] || enConcentracion();
+  function leerPlegado() {
+    let g = null;
+    try { g = JSON.parse(lsGet(CLAVE_PLEGADO)); } catch (e) { g = null; }
+    const v = (m, k, def) => (g && g[m] && typeof g[m][k] === 'boolean' ? g[m][k] : def);
+    return {
+      ancho: { arbol: v('ancho', 'arbol', false), panel: v('ancho', 'panel', false) },
+      estrecho: { arbol: v('estrecho', 'arbol', false), panel: v('estrecho', 'panel', true) },
+    };
+  }
+  function aplicarPlegado() {
+    for (const [cual, L] of Object.entries(LADOS)) {
+      const plegado = PLEG.plegado[cual], oculto = ocultoLado(cual), sep = $(L.sep), b = $(L.boton);
+      $('vista-editor').classList.toggle(L.clase, oculto);
+      sep.tabIndex = oculto ? -1 : 0;
+      if (oculto) sep.setAttribute('aria-hidden', 'true'); else sep.removeAttribute('aria-hidden');
+      const txt = (plegado ? 'Mostrar' : 'Ocultar') + ' panel ' + L.nombre + ' (' + L.atajo + ')';
+      b.title = txt;
+      b.setAttribute('aria-label', txt);
+      b.setAttribute('aria-expanded', plegado ? 'false' : 'true');
+      $(L.icono).setAttribute('href', '#' + (plegado ? L.abre : L.cierra));
+    }
+    PLEG.aplicar();   // recalcula los anchos y refresca el editor
+  }
+  function alternarPlegado(cual) {
+    const L = LADOS[cual], act = document.activeElement;
+    const dentro = !!act && ($(L.aside).contains(act) || act === $(L.sep));
+    const nuevo = !PLEG.plegado[cual];
+    PLEG.plegado[cual] = nuevo;
+    PLEG.guardado[PLEG.modo][cual] = nuevo;
+    lsSet(CLAVE_PLEGADO, JSON.stringify(PLEG.guardado));
+    aplicarPlegado();
+    if (nuevo && dentro) cm.focus();
+  }
+  // Alt+1 / Alt+2. En concentración, sale de ella y deja visible ese panel
+  function alternarPanel(cual) {
+    if (enConcentracion()) {
+      concentrar(false);
+      if (PLEG.plegado[cual]) alternarPlegado(cual);
+      return;
+    }
+    alternarPlegado(cual);
+  }
+  // Despliega un panel plegado sin guardarlo. auto: lo pide el editor (compilación), no el usuario:
+  // una acción del usuario también saca de la concentración
+  function abrirPanel(cual, auto) {
+    if (!auto && enConcentracion()) concentrar(false);
+    if (!PLEG.plegado[cual]) return;
+    PLEG.plegado[cual] = false;
+    aplicarPlegado();
+  }
+  // Sin cabecera ni paneles; no se guarda entre recargas
+  function concentrar(v) {
+    const on = v === undefined ? !enConcentracion() : !!v;
+    if (on === enConcentracion()) return;
+    cerrarMenus();
+    document.body.classList.toggle('concentrado', on);
+    $('btn-salir-concentracion').hidden = !on;
+    aplicarPlegado();
+    cm.refresh();
+    cm.focus();
+  }
+  function iniciarPlegado() {
+    PLEG.modo = modoAncho();
+    PLEG.guardado = leerPlegado();
+    PLEG.plegado = { ...PLEG.guardado[PLEG.modo] };
+    for (const cual of Object.keys(LADOS)) $(LADOS[cual].boton).addEventListener('click', () => alternarPanel(cual));
+    $('btn-concentrar').addEventListener('click', () => concentrar());
+    $('btn-salir-concentracion').addEventListener('click', () => concentrar(false));
+    window.addEventListener('resize', () => {
+      const m = modoAncho();
+      if (m === PLEG.modo) return;
+      PLEG.modo = m;
+      PLEG.plegado = { ...PLEG.guardado[m] };
+      aplicarPlegado();
+    });
+    aplicarPlegado();
+  }
+
+  // Separadores arrastrables (pointer events); anchos en localStorage
+  function iniciarSeparadores() {
+    const vista = $('vista-editor');
+    const MIN = { arbol: 160, panel: 280 }, MIN_CENTRO = 300;
+    const clave = { arbol: 'editor_w_arbol', panel: 'editor_w_panel' };
+    const lee = (k, def) => { try { const v = parseInt(localStorage.getItem(clave[k]), 10); return v > 0 ? v : def; } catch (e) { return def; } };
+    // ancho: lo que quiere el usuario (se guarda); real: lo aplicado, recortado a la ventana
+    const ancho = { arbol: lee('arbol', 260), panel: lee('panel', 480) };
+    const real = { arbol: ancho.arbol, panel: ancho.panel };
+    const aplicar = () => {
+      const total = vista.clientWidth || window.innerWidth;
+      const oculA = ocultoLado('arbol'), oculP = ocultoLado('panel');   // un panel plegado cuenta 0; `ancho` no cambia
+      // el centro nunca baja de MIN_CENTRO
+      real.arbol = oculA ? 0 : Math.max(MIN.arbol, Math.min(ancho.arbol, total - MIN_CENTRO - (oculP ? 0 : MIN.panel) - 10));
+      real.panel = oculP ? 0 : Math.max(MIN.panel, Math.min(ancho.panel, total - MIN_CENTRO - real.arbol - 10));
+      vista.style.setProperty('--w-arbol', real.arbol + 'px');
+      vista.style.setProperty('--w-panel', real.panel + 'px');
+      cm.refresh();
+    };
+    const guarda = () => { try { localStorage.setItem(clave.arbol, ancho.arbol); localStorage.setItem(clave.panel, ancho.panel); } catch (e) { /* nada */ } };
+    aplicar();
+    PLEG.aplicar = aplicar;
+    window.addEventListener('resize', aplicar);
+
+    function enganchar(sep, cual, signo) {
+      let x0 = 0, w0 = 0;
+      sep.addEventListener('pointerdown', (e) => {
+        x0 = e.clientX; w0 = real[cual];
+        sep.setPointerCapture(e.pointerId);
+        sep.classList.add('arrastrando'); document.body.classList.add('arrastrando');
+        e.preventDefault();
+      });
+      sep.addEventListener('pointermove', (e) => {
+        if (!sep.hasPointerCapture(e.pointerId)) return;
+        ancho[cual] = w0 + signo * (e.clientX - x0);
+        aplicar();
+        ancho[cual] = real[cual];   // sin acumular recorrido fuera de los límites
+      });
+      const fin = (e) => {
+        if (!sep.classList.contains('arrastrando')) return;
+        sep.classList.remove('arrastrando'); document.body.classList.remove('arrastrando');
+        try { sep.releasePointerCapture(e.pointerId); } catch (err) { /* ya liberado */ }
+        guarda(); cm.refresh();
+      };
+      sep.addEventListener('pointerup', fin);
+      sep.addEventListener('pointercancel', fin);
+      // teclado: flechas ±16 px
+      sep.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        ancho[cual] = real[cual] + signo * (e.key === 'ArrowRight' ? 16 : -16);
+        aplicar(); ancho[cual] = real[cual];
+        guarda(); e.preventDefault();
+      });
+    }
+    enganchar($('sep-1'), 'arbol', 1);
+    enganchar($('sep-2'), 'panel', -1);
+  }
+
+  // Barra de estado: posición, palabras, compilación
+  function actualizarPos() {
+    const c = cm.getCursor();
+    $('estado-pos').textContent = 'Ln ' + (c.line + 1) + ', Col ' + (c.ch + 1);
+  }
+  // Palabras del documento. Mismas reglas que contar() en server.py: el árbol y la barra deben coincidir
+  let palTimer = null;
+  const NO_CUENTA = [
+    /\\(?:todo|TODO)\b(?:\[[^\]]*\])?(?:\{(?:[^{}]|\{[^{}]*\})*\})?/g,
+    /\\label\{[^}]*\}/g,
+    /\\(?:ref|cref|Cref|eqref)\*?\{[^}]*\}/g,
+    /\\[A-Za-z]*cite[A-Za-z]*\*?(?:\[[^\]]*\]){0,2}\{[^}]*\}/g,
+    /\\(?:input|include)\{[^}]*\}/g,
+    /\\includegraphics\*?(?:\[[^\]]*\])?\{[^}]*\}/g,
+    /\\(?:begin|end)\{[^}]*\}/g,
+    /\\[A-Za-z@]+\*?/g,
+    /[{}\[\]$&~^_]/g,
+  ];
+  function contarPalabras(txt) {
+    let t = txt.replace(/(?<!\\)%.*$/gm, '');
+    for (const r of NO_CUENTA) t = t.replace(r, ' ');
+    const m = t.match(/(?<![\p{L}\p{N}_])\p{L}[\p{L}\p{N}_'’-]*|(?<=[\p{N}_])\p{L}[\p{L}\p{N}_'’-]*/gu);
+    return m ? m.length : 0;
+  }
+  function programarPalabras(ms) {
+    clearTimeout(palTimer);
+    palTimer = setTimeout(() => {
+      const n = contarPalabras(cm.getValue());
+      $('estado-palabras').textContent = n + (n === 1 ? ' palabra' : ' palabras');
+    }, ms == null ? 400 : ms);
+  }
+  const hhmm = () => new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  // clase: 'ok' | 'aviso' | 'error' | 'activo' | ''; final: resultado de una compilación terminada
+  // Con 'activo' se añaden los segundos transcurridos; la cuenta sigue mientras no llegue otra clase
+  const RELOJ = { desde: 0, timer: null, estado: null };
+  function estadoBuild(txt, clase, final) {
+    clase = clase || '';
+    if (clase !== 'activo') { clearInterval(RELOJ.timer); RELOJ.timer = null; }
+    else if (!RELOJ.timer) { RELOJ.desde = Date.now(); RELOJ.timer = setInterval(pintarEstadoBuild, 1000); }
+    RELOJ.estado = { txt, clase, final };
+    pintarEstadoBuild();
+  }
+  function pintarEstadoBuild() {
+    const { txt, clase, final } = RELOJ.estado;
+    const seg = clase === 'activo' ? Math.floor((Date.now() - RELOJ.desde) / 1000) : 0;
+    const largo = txt + (seg > 0 ? ' ' + seg + ' s' : '');
+    $('build-resumen').textContent = largo;
+    $('build-resumen').className = 'estado-build ' + clase;
+    $('build-marcha').textContent = clase === 'activo' ? largo : '';   // en la fila de acciones, solo mientras corre
+    $('build-marcha').className = 'estado-build ' + clase;
+    const f = $('estado-build');
+    if (final) {
+      const h = hhmm();
+      f.textContent = clase === 'error' || /^Word/.test(txt) ? txt.split(' · ')[0] + ' · ' + h
+        : clase === 'aviso' ? 'Con avisos · ' + h : 'Compilado ' + h;
+      f.title = largo + ' · ' + h;
+    } else {
+      f.textContent = f.title = largo;
+    }
+    f.className = 'est-item ' + clase;
+  }
+  function iniciarBarraEstado() {
+    cm.on('cursorActivity', actualizarPos);
+    cm.on('change', () => { if (!state.loading) programarPalabras(); });
+    actualizarPos();
+    activable($('estado-build'), () => { abrirPanel('panel'); mostrarPanel('build'); });
+  }
+
+  /* ===================== 12c. Columna izquierda, esquema, TODOs, búsqueda, paleta, meta ===================== */
+  const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* sin almacenamiento */ } };
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  function icono(id) {
+    const s = document.createElementNS(SVGNS, 'svg');
+    s.setAttribute('class', 'icono');
+    const u = document.createElementNS(SVGNS, 'use');
+    u.setAttribute('href', '#' + id);
+    s.append(u);
+    return s;
+  }
+
+  // --- Pestañas de la columna izquierda: Ficheros / Esquema / TODOs / Buscar / Figuras y tablas
+  const LTABS = { ficheros: 'arbol', esquema: 'panel-esquema', todos: 'panel-todos', buscar: 'panel-buscar', recursos: 'panel-recursos' };
+  function mostrarLTab(nombre, noGuardar) {
+    if (!LTABS[nombre]) nombre = 'ficheros';
+    for (const [n, idPanel] of Object.entries(LTABS)) {
+      const b = $('ltab-' + n), act = n === nombre;
+      b.classList.toggle('activa', act);
+      b.setAttribute('aria-selected', act ? 'true' : 'false');
+      b.tabIndex = act ? 0 : -1;
+      $(idPanel).hidden = !act;
+    }
+    if (!noGuardar) lsSet('editor_ltab', nombre);
+    if (nombre === 'esquema') { pintarEsquema(); resaltarEsquemaActivo(true); }
+    if (nombre === 'todos' && state.todos === null) cargarTodos();
+    if (nombre === 'recursos' && state.recursos === null) cargarRecursos();
+  }
+  function iniciarLTabs() {
+    document.querySelectorAll('.ltabs button').forEach((b) =>
+      b.addEventListener('click', () => mostrarLTab(b.dataset.ltab)));
+    flechasTabs(document.querySelector('.ltabs'), (b) => { mostrarLTab(b.dataset.ltab); b.focus(); });
+    mostrarLTab(lsGet('editor_ltab') || 'ficheros', true);
+  }
+  // Fila navegable (esquema, TODOs, búsqueda): clic o Enter/Espacio
+  function filaNav(clase, alActivar, ...hijos) {
+    return activable(el('div', { class: 'nav-item ' + clase, role: 'button', tabindex: '0' }, ...hijos), alActivar);
+  }
+  function grupoPorFichero(items) {
+    const m = new Map();
+    for (const it of items) { if (!m.has(it.fichero)) m.set(it.fichero, []); m.get(it.fichero).push(it); }
+    return m;
+  }
+
+  // --- Esquema del capítulo (se calcula en el cliente)
+  const NIVEL_SEC = { part: 0, chapter: 1, section: 2, subsection: 3, subsubsection: 4 };
+  const RE_SEC = /\\(part|chapter|section|subsection|subsubsection)\*?\s*(?:\[[^\]]*\])?\s*\{/;
+  const RE_FLOT_INI = /\\begin\{(figure|table)\*?\}/;
+  const RE_FLOT_FIN = /\\end\{(figure|table)\*?\}/;
+  const RE_CAPTION = /\\caption\*?\s*(?:\[[^\]]*\])?\s*\{/;
+  const RE_LABEL = /\\label\{([^}]*)\}/;
+  state.esquema = { items: [], nodos: [], activo: -1 };
+
+  // Contenido de la llave abierta justo antes de `desde` (equilibrado; si no cierra, hasta fin de línea)
+  function hastaCierre(t, desde) {
+    let nivel = 1;
+    for (let i = desde; i < t.length; i++) {
+      const c = t[i];
+      if (c === '\\') { i++; continue; }
+      if (c === '{') nivel++;
+      else if (c === '}' && --nivel === 0) return t.slice(desde, i);
+    }
+    return t.slice(desde);
+  }
+  function limpiarTitulo(t) {
+    return t.replace(/\\label\{[^}]*\}/g, '').replace(/\\[A-Za-z@]+\*?/g, '').replace(/[{}]/g, '')
+      .replace(/\s+/g, ' ').trim();
+  }
+  function extraerEsquema(texto) {
+    const items = [];
+    let flot = null;
+    texto.split('\n').forEach((crudo, k) => {
+      const linea = crudo.replace(/(^|[^\\])%.*$/, '$1');
+      const n = k + 1;
+      const ms = RE_SEC.exec(linea);
+      if (ms) {
+        const tit = limpiarTitulo(hastaCierre(linea, ms.index + ms[0].length));
+        items.push({ linea: n, nivel: NIVEL_SEC[ms[1]], tipo: ms[1], texto: tit || '(sin título)' });
+      }
+      const mi = RE_FLOT_INI.exec(linea);
+      if (mi) {
+        flot = { linea: n, nivel: -1, tipo: mi[1] === 'figure' ? 'figura' : 'tabla', texto: '', label: '' };
+        items.push(flot);
+      }
+      if (flot) {
+        const mc = RE_CAPTION.exec(linea);
+        if (mc && !flot.texto) flot.texto = limpiarTitulo(hastaCierre(linea, mc.index + mc[0].length));
+        const ml = RE_LABEL.exec(linea);
+        if (ml && !flot.label) flot.label = ml[1];
+        if (RE_FLOT_FIN.test(linea)) flot = null;
+      }
+    });
+    // Nivel relativo: el título más alto del fichero queda sin sangría; los flotantes cuelgan del último título
+    const niveles = items.filter((x) => x.nivel >= 0).map((x) => x.nivel);
+    const min = niveles.length ? Math.min(...niveles) : 0;
+    let ultimo = min - 1;
+    for (const it of items) {
+      if (it.nivel >= 0) { ultimo = it.nivel; it.nivel -= min; }
+      else { it.nivel = Math.min(5, ultimo - min + 1); it.texto = it.texto || it.label || '(sin título)'; }
+    }
+    return items;
+  }
+  let esqTimer = null;
+  function programarEsquema(ms) {
+    clearTimeout(esqTimer);
+    esqTimer = setTimeout(() => {
+      state.esquema.items = state.path ? extraerEsquema(cm.getValue()) : [];
+      pintarEsquema(true);
+      resaltarEsquemaActivo(true);
+    }, ms == null ? 500 : ms);
+  }
+  function pintarEsquema(nuevo) {
+    const cont = $('lista-esquema');
+    if (nuevo) cont.dataset.pintado = '';
+    if ($('panel-esquema').hidden && nuevo) return;   // se pintará al mostrar la pestaña
+    if (cont.dataset.pintado === '1') return;
+    cont.textContent = '';
+    state.esquema.nodos = state.esquema.items.map((it) => {
+      const etq = it.tipo === 'figura' ? 'Fig.' : it.tipo === 'tabla' ? 'Tab.' : null;
+      const fila = filaNav(
+        etq ? 'es-flotante' : 'es-' + it.tipo,
+        () => saltarALinea(it.linea),
+        el('span', { class: 'nav-n', text: String(it.linea) }),
+        etq ? el('span', { class: 'nav-tipo', text: etq }) : null,
+        el('span', { text: it.texto }));
+      fila.style.paddingLeft = 'calc(var(--s2) + ' + it.nivel + ' * var(--s3))';
+      fila.title = 'Línea ' + it.linea + ': ' + it.texto;
+      cont.append(fila);
+      return fila;
+    });
+    cont.dataset.pintado = '1';
+  }
+  function resaltarEsquemaActivo(forzar) {
+    const E = state.esquema;
+    if (!E.nodos.length && !E.items.length) return;
+    const linea = cm.getCursor().line + 1;
+    let idx = -1;
+    E.items.forEach((it, i) => { if (it.tipo !== 'figura' && it.tipo !== 'tabla' && it.linea <= linea) idx = i; });
+    if (!forzar && idx === E.activo) return;
+    E.activo = idx;
+    E.nodos.forEach((n, i) => n.classList.toggle('activa', i === idx));
+    if (idx >= 0 && !$('panel-esquema').hidden && E.nodos[idx]) E.nodos[idx].scrollIntoView({ block: 'nearest' });
+  }
+
+  // --- TODOs de toda la tesis
+  state.todos = null;
+  let todosTimer = null;
+  function programarTodos() {
+    clearTimeout(todosTimer);
+    todosTimer = setTimeout(cargarTodos, 400);
+  }
+  async function cargarTodos() {
+    const r = await api('GET', '/api/todos');
+    if (!r.ok) { $('todos-contador').textContent = 'Error: ' + errTxt(r); return; }
+    state.todos = Array.isArray(r.data) ? r.data : [];
+    pintarTodos();
+  }
+  function pintarTodos() {
+    const lista = state.todos || [], cont = $('lista-todos');
+    cont.textContent = '';
+    $('todos-contador').textContent = lista.length
+      ? lista.length + (lista.length === 1 ? ' pendiente' : ' pendientes') : 'Sin pendientes';
+    const ins = $('ltab-todos-n');
+    ins.hidden = !lista.length;
+    ins.textContent = lista.length > 99 ? '99+' : String(lista.length);
+    for (const [fichero, items] of grupoPorFichero(lista)) {
+      const det = el('details', { class: 'nav-grupo', open: true },
+        el('summary', { text: fichero + ' (' + items.length + ')' }));
+      for (const it of items) {
+        det.append(filaNav('', () => { openFile(it.fichero, it.linea); },
+          el('span', { class: 'nav-n', text: String(it.linea) }),
+          el('span', { text: it.texto || '(vacío)' }),
+          it.inline ? el('span', { class: 'nav-etq', text: 'inline' }) : null,
+          it.tipo === 'comentario' ? el('span', { class: 'nav-etq', text: '%' }) : null));
+      }
+      cont.append(det);
+    }
+  }
+  $('btn-todos-refrescar').addEventListener('click', cargarTodos);
+
+  // --- Buscar y reemplazar en el fichero abierto (Ctrl+F / Ctrl+H)
+  const BUS = { re: null, halladas: [], i: -1, capa: null, marca: null, timer: null };
+  const busAbierta = () => !$('barra-buscar').hidden;
+  const cmpPos = (a, b) => a.line - b.line || a.ch - b.ch;
+  function limpiarBusqueda() {
+    if (BUS.capa) cm.removeOverlay(BUS.capa);
+    if (BUS.marca) BUS.marca.clear();
+    BUS.capa = BUS.marca = BUS.re = null; BUS.halladas = []; BUS.i = -1;
+  }
+  // Recalcula las coincidencias. ir: salta a la primera a partir del cursor
+  function buscarAqui(ir) {
+    clearTimeout(BUS.timer);
+    limpiarBusqueda();
+    const q = $('aqui-q').value, est = $('aqui-estado');
+    est.className = 'bb-estado';
+    if (!q || !state.path) { est.textContent = ''; return; }
+    const fuente = $('aqui-re').checked ? q : q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    try { BUS.re = new RegExp(fuente, 'gm' + ($('aqui-mayus').checked ? '' : 'i')); } catch (e) {
+      est.textContent = 'Expresión no válida'; est.className = 'bb-estado error'; return;
+    }
+    const c = cm.getSearchCursor(BUS.re, { line: 0, ch: 0 });
+    for (let m = c.findNext(); m; m = c.findNext()) {
+      if (cmpPos(c.from(), c.to()) !== 0) BUS.halladas.push({ from: c.from(), to: c.to(), m });
+    }
+    const re = new RegExp(BUS.re.source, BUS.re.flags);
+    BUS.capa = {
+      token(s) {
+        re.lastIndex = s.pos;
+        const m = re.exec(s.string);
+        if (!m) { s.skipToEnd(); return null; }
+        if (m.index > s.pos) { s.pos = m.index; return null; }
+        s.pos += m[0].length || 1;
+        return m[0].length ? 'searching' : null;
+      },
+    };
+    cm.addOverlay(BUS.capa);
+    const ini = cm.getCursor('from');
+    const k = BUS.halladas.findIndex((h) => cmpPos(h.from, ini) >= 0);
+    if (ir) irAHallada(k < 0 ? 0 : k);
+    else { BUS.i = BUS.halladas.findIndex((h) => cmpPos(h.from, ini) === 0 && cmpPos(h.to, cm.getCursor('to')) === 0); pintarHallada(); }
+  }
+  function pintarHallada() {
+    const n = BUS.halladas.length, est = $('aqui-estado');
+    est.textContent = !n ? 'Sin resultados' : BUS.i < 0 ? n + (n === 1 ? ' resultado' : ' resultados') : (BUS.i + 1) + ' de ' + n;
+    est.className = 'bb-estado' + (n ? '' : ' error');
+    if (BUS.marca) BUS.marca.clear();
+    const h = BUS.halladas[BUS.i];
+    BUS.marca = h ? cm.markText(h.from, h.to, { className: 'cm-busqueda-actual' }) : null;
+  }
+  function irAHallada(i) {
+    const n = BUS.halladas.length;
+    if (n) {
+      BUS.i = (i + n) % n;
+      const h = BUS.halladas[BUS.i];
+      cm.setSelection(h.from, h.to);
+      cm.scrollIntoView({ from: h.from, to: h.to }, 100);
+    }
+    pintarHallada();
+  }
+  function buscarPaso(paso) {
+    if (!BUS.re) { buscarAqui(true); return; }
+    if (BUS.timer) { clearTimeout(BUS.timer); BUS.timer = null; buscarAqui(false); }
+    if (BUS.i >= 0) { irAHallada(BUS.i + paso); return; }
+    const c = cm.getCursor('from'), H = BUS.halladas;
+    const sig = H.findIndex((h) => cmpPos(h.from, c) >= 0);
+    irAHallada(paso > 0 ? (sig < 0 ? 0 : sig) : (sig < 0 ? H.length : sig) - 1);
+  }
+  // Con «Regex», $1…$9 y $& se sustituyen por lo hallado; sin él, el texto se inserta tal cual
+  function textoNuevo(m) {
+    const t = $('aqui-nuevo').value;
+    if (!$('aqui-re').checked) return t;
+    return t.replace(/\$(\d|&)/g, (x, g) => (g === '&' ? m[0] : g !== '0' && +g < m.length ? (m[g] || '') : x));
+  }
+  function reemplazarUna() {
+    if (cm.getOption('readOnly')) return;
+    if (BUS.timer || !BUS.re) buscarAqui(false);
+    const h = BUS.halladas[BUS.i];
+    if (!h) { buscarPaso(1); return; }
+    const t = textoNuevo(h.m);
+    cm.replaceRange(t, h.from, h.to);
+    cm.setCursor(cm.posFromIndex(cm.indexFromPos(h.from) + t.length));
+    buscarAqui(true);
+  }
+  function reemplazarTodas() {
+    if (cm.getOption('readOnly')) return;
+    buscarAqui(false);
+    const H = BUS.halladas, n = H.length;
+    if (!n) return;
+    // De abajo arriba y en una sola operación: un único Ctrl+Z lo deshace todo
+    cm.operation(() => { for (let i = n - 1; i >= 0; i--) cm.replaceRange(textoNuevo(H[i].m), H[i].from, H[i].to); });
+    buscarAqui(false);
+    $('aqui-estado').textContent = n + (n === 1 ? ' reemplazo' : ' reemplazos') + ' · Ctrl+Z deshace';
+    $('aqui-estado').className = 'bb-estado';
+  }
+  function abrirBusqueda(reemplazar) {
+    if (!state.path) { mensaje('Abre un fichero para buscar en él, o usa Ctrl+Mayús+F para buscar en todo el proyecto.'); return; }
+    const sel = cm.getSelection(), q = $('aqui-q');
+    $('barra-buscar').hidden = false;
+    if (reemplazar !== undefined) $('fila-reemplazar').hidden = !reemplazar;
+    if (sel && !sel.includes('\n')) { q.value = $('aqui-re').checked ? sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : sel; }
+    buscarAqui(!!q.value);
+    q.focus(); q.select();
+  }
+  function cerrarBusqueda() {
+    clearTimeout(BUS.timer); BUS.timer = null;
+    $('barra-buscar').hidden = true;
+    limpiarBusqueda();
+    cm.focus();
+  }
+  function iniciarBusqueda() {
+    $('aqui-q').addEventListener('input', () => buscarAqui(true));
+    ['aqui-re', 'aqui-mayus'].forEach((id) => $(id).addEventListener('change', () => buscarAqui(true)));
+    $('btn-aqui-ant').addEventListener('click', () => buscarPaso(-1));
+    $('btn-aqui-sig').addEventListener('click', () => buscarPaso(1));
+    $('btn-aqui-cerrar').addEventListener('click', cerrarBusqueda);
+    $('btn-reemplazar').addEventListener('click', reemplazarUna);
+    $('btn-reemplazar-todo').addEventListener('click', reemplazarTodas);
+    $('barra-buscar').addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); cerrarBusqueda(); }
+      else if (e.key === 'Enter' && !e.ctrlKey && e.target.id === 'aqui-q') { e.preventDefault(); buscarPaso(e.shiftKey ? -1 : 1); }
+      else if (e.key === 'Enter' && !e.ctrlKey && e.target.id === 'aqui-nuevo') { e.preventDefault(); reemplazarUna(); }
+    });
+    const recalcular = () => {
+      if (!busAbierta() || !BUS.re) return;
+      clearTimeout(BUS.timer);
+      BUS.timer = setTimeout(() => { BUS.timer = null; buscarAqui(false); }, 250);
+    };
+    cm.on('change', recalcular);
+    cm.on('swapDoc', () => { if (busAbierta()) buscarAqui(false); });
+  }
+
+  // --- Buscar en toda la tesis
+  async function buscarTesis() {
+    const q = $('buscar-q').value;
+    const est = $('buscar-estado'), cont = $('lista-buscar');
+    if (!q) { est.textContent = 'Escribe algo que buscar.'; cont.textContent = ''; return; }
+    await guardarSiSucio();   // la búsqueda lee del disco
+    est.textContent = 'Buscando…';
+    const url = '/api/search?q=' + encodeURIComponent(q) + '&re=' + ($('buscar-re').checked ? 1 : 0)
+      + '&mayus=' + ($('buscar-mayus').checked ? 1 : 0);
+    const r = await api('GET', url);
+    cont.textContent = '';
+    if (!r.ok) { est.textContent = errTxt(r); return; }
+    const res = Array.isArray(r.data) ? r.data : [];
+    const grupos = grupoPorFichero(res);
+    est.textContent = res.length
+      ? res.length + (res.length === 1 ? ' resultado' : ' resultados') + ' en ' + grupos.size
+        + (grupos.size === 1 ? ' fichero' : ' ficheros') + (res.length >= 500 ? ' (límite de 500)' : '')
+      : 'Sin resultados.';
+    for (const [fichero, items] of grupos) {
+      const det = el('details', { class: 'nav-grupo', open: true },
+        el('summary', { text: fichero + ' (' + items.length + ')' }));
+      for (const it of items) {
+        const lead = it.texto.length - it.texto.replace(/^\s+/, '').length;
+        const txt = it.texto.slice(lead);
+        const a = it.col - 1 - lead, b = a + it.len;
+        const cuerpo = a >= 0 && b <= txt.length
+          ? [txt.slice(0, a), el('mark', { text: txt.slice(a, b) }), txt.slice(b)]
+          : [txt];
+        det.append(filaNav('', () => { openFile(it.fichero, it.linea, { col: it.col, len: it.len }); },
+          el('span', { class: 'nav-n', text: String(it.linea) }), el('span', null, ...cuerpo)));
+      }
+      cont.append(det);
+    }
+  }
+  $('form-buscar').addEventListener('submit', (e) => { e.preventDefault(); buscarTesis(); });
+  function abrirBuscar() {
+    let sel = cm.somethingSelected() ? cm.getSelection() : '';
+    if (sel.includes('\n')) sel = '';
+    abrirPanel('arbol');
+    mostrarLTab('buscar');
+    const inp = $('buscar-q');
+    if (sel) { inp.value = sel; buscarTesis(); }
+    inp.focus(); inp.select();
+  }
+
+  // --- Paleta de comandos (Ctrl/Cmd+K)
+  const normTxt = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const clic = (id) => () => $(id).click();
+  const verPanel = (n) => () => { abrirPanel('panel'); mostrarPanel(n); };
+  const verLTab = (n) => () => { abrirPanel('arbol'); mostrarLTab(n); };
+  function accionesPaleta() {
+    return [
+      { etq: 'Compilar', tipo: 'Ctrl+Enter', ic: 'i-play', run: clic('btn-compilar'), ok: () => !$('btn-compilar').disabled },
+      { etq: 'Compilar sin imágenes de figuras (activar o desactivar)', tipo: 'Acción', ic: 'i-play', run: clic('chk-sin-img'), ok: () => !$('chk-sin-img').disabled },
+      { etq: 'Exportar a Word', tipo: 'Acción', ic: 'i-fichero', run: clic('btn-word'), ok: () => !$('btn-word').disabled },
+      { etq: 'Compilar solo este capítulo', tipo: 'Ctrl+Mayús+Enter', ic: 'i-play', run: clic('btn-compilar-solo'), ok: () => state.tesis && !$('btn-compilar-solo').disabled },
+      { etq: 'Limpiar y recompilar', tipo: 'Acción', ic: 'i-refrescar', run: clic('btn-limpiar'), ok: () => !$('btn-limpiar').disabled },
+      { etq: 'Cancelar compilación', tipo: 'Acción', ic: 'i-alerta', run: clic('btn-cancelar'), ok: () => !$('btn-cancelar').hidden },
+      { etq: 'Comprobar referencias', tipo: 'Acción', ic: 'i-check', run: clic('btn-refs'), ok: () => !$('btn-refs').disabled },
+      { etq: 'Guardar', tipo: 'Ctrl+S', ic: 'i-guardar', run: () => { guardar(); } },
+      { etq: 'Buscar en este fichero', tipo: 'Ctrl+F', ic: 'i-buscar', run: () => abrirBusqueda(false), ok: () => !!state.path },
+      { etq: 'Reemplazar en este fichero', tipo: 'Ctrl+H', ic: 'i-buscar', run: () => abrirBusqueda(true), ok: () => !!state.path },
+      { etq: 'Ver esta línea en el PDF', tipo: 'Ctrl+J', ic: 'i-fichero', run: () => irAlPdf(), ok: () => !!state.path && !!PDF.v },
+      { etq: 'Buscar en el PDF', tipo: 'Acción', ic: 'i-buscar', run: abrirBusquedaPdf, ok: () => !!PDF.v },
+      { etq: 'Comentar o descomentar líneas', tipo: 'Ctrl+/', ic: 'i-lista', run: comentar, ok: () => !!state.path },
+      { etq: 'Plegar o desplegar el bloque actual', tipo: 'Ctrl+Q', ic: 'i-esquema', run: plegarAqui, ok: () => !!state.path },
+      { etq: 'Plegar todas las secciones', tipo: 'Acción', ic: 'i-esquema', run: plegarTodo, ok: () => !!state.path },
+      { etq: 'Desplegar todo', tipo: 'Acción', ic: 'i-esquema', run: () => cm.execCommand('unfoldAll'), ok: () => !!state.path },
+      { etq: 'Cerrar este fichero', tipo: 'Alt+W', ic: 'i-fichero', run: () => cerrarFichero(state.path), ok: () => !!state.path },
+      { etq: 'Fichero abierto siguiente', tipo: 'Alt+AvPág', ic: 'i-fichero', run: () => ficheroVecino(1), ok: () => abiertos.size > 1 },
+      { etq: 'Fichero abierto anterior', tipo: 'Alt+RePág', ic: 'i-fichero', run: () => ficheroVecino(-1), ok: () => abiertos.size > 1 },
+      { etq: 'Guardar versión (git commit)', tipo: 'Acción', ic: 'i-git', run: clic('btn-version') },
+      { etq: 'Tabla desde CSV/Excel…', tipo: 'Acción', ic: 'i-tabla', run: clic('btn-tabla') },
+      { etq: 'Figura desde script…', tipo: 'Acción', ic: 'i-grafica', run: clic('btn-figura') },
+      { etq: 'Importar PNG…', tipo: 'Acción', ic: 'i-imagen', run: clic('btn-png') },
+      { etq: 'Conmutar tema claro/oscuro', tipo: 'Acción', ic: 'i-luna', run: clic('btn-tema') },
+      { etq: 'Buscar en el proyecto', tipo: 'Ctrl+Mayús+F', ic: 'i-buscar', run: abrirBuscar },
+      { etq: 'Historial del fichero: comparar y restaurar', tipo: 'Acción', ic: 'i-reloj', run: clic('btn-historial'), ok: () => !!state.path },
+      { etq: state.tesis ? 'Nuevo capítulo o apéndice' : 'Nuevo fichero', tipo: 'Acción', ic: 'i-mas', run: () => dialogoNuevo() },
+      { etq: 'Cambiar el nombre del fichero abierto', tipo: 'Acción', ic: 'i-lapiz', run: () => dialogoRenombrar(state.path), ok: () => (state.ficheros || []).some((f) => f.path === state.path && f.renombrable) },
+      { etq: 'Descargar el proyecto en ZIP', tipo: 'Acción', ic: 'i-descargar', run: clic('btn-zip') },
+      { etq: 'Mostrar u ocultar el panel izquierdo', tipo: 'Alt+1', ic: 'i-izq', run: () => alternarPanel('arbol') },
+      { etq: 'Mostrar u ocultar el panel derecho', tipo: 'Alt+2', ic: 'i-der', run: () => alternarPanel('panel') },
+      { etq: 'Modo concentración', tipo: 'Alt+3', ic: 'i-concentrar', run: () => concentrar() },
+      { etq: 'Ir al error siguiente', tipo: 'F8', ic: 'i-alerta', run: () => irAProblema(1) },
+      { etq: 'Cambiar de proyecto o crear uno nuevo', tipo: 'Acción', ic: 'i-carpeta', run: clic('btn-proyectos') },
+      { etq: 'Esquema del documento', tipo: 'Navegar', ic: 'i-esquema', run: verLTab('esquema') },
+      { etq: 'TODOs del proyecto', tipo: 'Navegar', ic: 'i-todo', run: verLTab('todos') },
+      { etq: 'Ficheros', tipo: 'Navegar', ic: 'i-carpeta', run: verLTab('ficheros') },
+      { etq: 'Ir a PDF', tipo: 'Navegar', ic: 'i-fichero', run: verPanel('pdf') },
+      { etq: 'Ir a Compilación', tipo: 'Navegar', ic: 'i-lista', run: verPanel('build') },
+      { etq: 'Ir a Figuras y tablas', tipo: 'Navegar', ic: 'i-imagen', run: verLTab('recursos') },
+    ].filter((a) => !a.ok || a.ok());
+  }
+  function entradasPaleta() {
+    const ficheros = (state.ficheros || []).map((f) => ({
+      etq: f.path, tipo: 'Abrir fichero', ic: 'i-fichero', base: f.path.split('/').pop(),
+      run: () => { openFile(f.path); },
+    }));
+    return accionesPaleta().concat(ficheros).map((e) => {
+      e.n = normTxt(e.etq); e.nb = e.base ? normTxt(e.base) : ''; return e;
+    });
+  }
+  // Puntuación (menor = mejor): prefijo, subcadena, subsecuencia; -1 = no coincide
+  function puntuar(q, e) {
+    if (!q) return 0;
+    if (e.n.startsWith(q)) return 0;
+    if (e.nb && e.nb.startsWith(q)) return 1;
+    const i = e.n.indexOf(q);
+    if (i >= 0) return 10 + i;
+    let j = 0, ini = -1, fin = -1;
+    for (let k = 0; k < e.n.length && j < q.length; k++) {
+      if (e.n[k] === q[j]) { if (ini < 0) ini = k; fin = k; j++; }
+    }
+    return j < q.length ? -1 : 1000 + (fin - ini);
+  }
+  const PAL = { todas: [], vista: [], sel: 0, prev: null };
+  function paletaAbierta() { return !$('paleta-fondo').hidden; }
+  function abrirPaleta() {
+    if (!$('modal-fondo').hidden || !$('inicio').hidden) return;   // hay un diálogo abierto
+    PAL.prev = document.activeElement;
+    PAL.todas = entradasPaleta();
+    $('paleta-input').value = '';
+    $('paleta-fondo').hidden = false;
+    filtrarPaleta();
+    $('paleta-input').focus();
+  }
+  function cerrarPaleta(devolverFoco) {
+    $('paleta-fondo').hidden = true;
+    if (devolverFoco !== false && PAL.prev && PAL.prev.focus) PAL.prev.focus();
+  }
+  function filtrarPaleta() {
+    const q = normTxt($('paleta-input').value.trim());
+    PAL.vista = PAL.todas.map((e, i) => ({ e, i, pt: puntuar(q, e) }))
+      .filter((x) => x.pt >= 0).sort((a, b) => a.pt - b.pt || a.i - b.i).slice(0, 60).map((x) => x.e);
+    PAL.sel = 0;
+    pintarPaleta();
+  }
+  function pintarPaleta() {
+    const ul = $('paleta-lista'); ul.textContent = '';
+    if (!PAL.vista.length) { ul.append(el('li', { class: 'paleta-vacia', text: 'Sin coincidencias.' })); return; }
+    PAL.vista.forEach((e, i) => {
+      const li = el('li', { class: 'paleta-item', role: 'option', id: 'paleta-op-' + i, 'aria-selected': i === PAL.sel ? 'true' : 'false' },
+        icono(e.ic), el('span', { class: 'p-etq', text: e.etq }), el('span', { class: 'p-tipo', text: e.tipo }));
+      li.addEventListener('mousemove', () => { if (PAL.sel !== i) { PAL.sel = i; marcarPaleta(false); } });
+      li.addEventListener('click', () => ejecutarPaleta(i));
+      ul.append(li);
+    });
+    $('paleta-input').setAttribute('aria-activedescendant', 'paleta-op-' + PAL.sel);
+  }
+  function marcarPaleta(scroll) {
+    [...$('paleta-lista').children].forEach((li, i) => li.setAttribute('aria-selected', i === PAL.sel ? 'true' : 'false'));
+    $('paleta-input').setAttribute('aria-activedescendant', 'paleta-op-' + PAL.sel);
+    const li = $('paleta-lista').children[PAL.sel];
+    if (scroll && li) li.scrollIntoView({ block: 'nearest' });
+  }
+  function ejecutarPaleta(i) {
+    const e = PAL.vista[i];
+    if (!e) return;
+    cerrarPaleta(true);
+    e.run();
+  }
+  function iniciarPaleta() {
+    const inp = $('paleta-input');
+    inp.addEventListener('input', filtrarPaleta);
+    inp.addEventListener('keydown', (e) => {
+      const n = PAL.vista.length;
+      if (e.key === 'ArrowDown') { e.preventDefault(); if (n) { PAL.sel = (PAL.sel + 1) % n; marcarPaleta(true); } }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); if (n) { PAL.sel = (PAL.sel - 1 + n) % n; marcarPaleta(true); } }
+      else if (e.key === 'Enter') { e.preventDefault(); ejecutarPaleta(PAL.sel); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cerrarPaleta(true); }
+      else if (e.key === 'Tab') e.preventDefault();
+    });
+    $('paleta-fondo').addEventListener('mousedown', (e) => { if (e.target === $('paleta-fondo')) cerrarPaleta(true); });
+    // Atajos globales en fase de captura: también con el foco dentro de CodeMirror
+    document.addEventListener('keydown', (e) => {
+      const k = (e.key || '').toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
+      const libre = $('modal-fondo').hidden && $('inicio').hidden && !paletaAbierta();
+      const atajo = (f) => { e.preventDefault(); e.stopPropagation(); if (libre && !e.repeat) f(); };
+      if (e.altKey && !ctrl) {
+        if (k === 'w') atajo(() => cerrarFichero(state.path));
+        else if (k === 'pagedown') atajo(() => ficheroVecino(1));
+        else if (k === 'pageup') atajo(() => ficheroVecino(-1));
+        else if (!e.shiftKey && e.code === 'Digit1') atajo(() => alternarPanel('arbol'));
+        else if (!e.shiftKey && e.code === 'Digit2') atajo(() => alternarPanel('panel'));
+        else if (!e.shiftKey && e.code === 'Digit3') atajo(() => concentrar());
+        return;
+      }
+      if (k === 'f8' && !ctrl) { atajo(() => irAProblema(e.shiftKey ? -1 : 1)); return; }
+      if (k === 'f3' && !ctrl && busAbierta() && libre) { e.preventDefault(); e.stopPropagation(); buscarPaso(e.shiftKey ? -1 : 1); return; }
+      if (!ctrl || e.altKey) return;
+      // Por carácter y no por tecla: en el teclado español «/» es Mayús+7
+      if (cm.hasFocus() && k === '/') { atajo(comentar); return; }
+      if (cm.hasFocus() && k === 'q' && !e.shiftKey) { atajo(plegarAqui); return; }
+      if (k === 'enter') { atajo(() => $(e.shiftKey ? 'btn-compilar-solo' : 'btn-compilar').click()); return; }
+      if (k === 'f' && !e.shiftKey) {
+        atajo(() => ($('panel-pdf').contains(document.activeElement) && PDF.v ? abrirBusquedaPdf() : abrirBusqueda()));
+        return;
+      }
+      if (k === 'j' && !e.shiftKey) { atajo(() => irAlPdf()); return; }
+      if (k === 'h' && !e.shiftKey) { atajo(() => abrirBusqueda(true)); return; }
+      if (k === 'k' && !e.shiftKey) {
+        e.preventDefault(); e.stopPropagation();
+        if (paletaAbierta()) cerrarPaleta(true); else abrirPaleta();
+      } else if (k === 'f' && e.shiftKey) {
+        e.preventDefault(); e.stopPropagation();
+        if (paletaAbierta()) cerrarPaleta(false);
+        abrirBuscar();
+      }
+    }, true);
+  }
+
+  // --- Palabras de sesión y meta diaria (diferencias respecto a líneas base; sin IA)
+  const WC = { total: null, sesion: null, base: null };
+  const p2 = (n) => String(n).padStart(2, '0');
+  function hoyISO() { const d = new Date(); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); }
+  const signado = (n) => (n >= 0 ? '+' : '') + n;
+  const claveDia = () => 'editor_wc_dia' + (state.tesis ? '' : ':' + state.raiz);
+  function leerMeta() { const v = parseInt(lsGet('editor_meta'), 10); return v > 0 ? v : 500; }
+  async function refrescarMeta() {
+    const r = await api('GET', '/api/wordcount');
+    if (!r.ok || typeof r.data.palabras !== 'number') return;
+    const total = r.data.palabras;
+    if (WC.sesion === null) WC.sesion = total;
+    let dia = null;
+    try { dia = JSON.parse(lsGet(claveDia())); } catch (e) { dia = null; }
+    const hoy = hoyISO();
+    if (!dia || dia.fecha !== hoy || typeof dia.base !== 'number') {
+      dia = { fecha: hoy, base: total };
+      lsSet(claveDia(), JSON.stringify(dia));
+    }
+    WC.total = total; WC.base = dia.base;
+    pintarMeta();
+  }
+  function pintarMeta() {
+    if (WC.total === null) return;
+    const meta = leerMeta(), hoy = WC.total - WC.base, ses = WC.total - WC.sesion;
+    const pct = Math.max(0, Math.min(100, Math.round(hoy / meta * 100)));
+    $('estado-meta-txt').textContent = signado(hoy) + ' hoy / meta ' + meta;
+    $('meta-relleno').style.width = pct + '%';
+    $('meta-barra').setAttribute('aria-valuenow', String(pct));
+    const m = $('estado-meta');
+    m.classList.toggle('cumplida', hoy >= meta);
+    m.classList.toggle('neg', hoy < 0);
+    m.title = signado(ses) + ' sesión · ' + WC.total + ' palabras en total (capítulos, apéndices y preliminares) · clic para cambiar la meta diaria';
+  }
+  function cambiarMeta() {
+    const v = prompt('Meta diaria de palabras:', String(leerMeta()));
+    if (v === null) return;
+    const n = parseInt(v, 10);
+    if (!(n > 0)) { mensaje('La meta debe ser un número mayor que 0.', true); return; }
+    lsSet('editor_meta', String(n));
+    pintarMeta();
+  }
+  function iniciarMeta() {
+    const m = $('estado-meta');
+    m.addEventListener('click', cambiarMeta);
+    m.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cambiarMeta(); } });
+    $('estado-meta-txt').textContent = '+0 hoy / meta ' + leerMeta();
+    setInterval(refrescarMeta, 60000);
+  }
+
+  /* ===================== 12d. Figuras y tablas, importar PNG ===================== */
+  state.recursos = null;
+  state.recSel = null;
+  let recTimer = null;
+  const urlRecurso = (it) => '/api/recurso?path=' + encodeURIComponent(it.ruta)
+    + '&t=' + encodeURIComponent(TOKEN) + '&p=' + PROYECTO + '&v=' + Math.floor(it.mtime || 0);
+  const EXT_MINIATURA = ['png', 'jpg', 'jpeg'];
+  const EXT_TEXTO = ['tex', 'csv', 'svg'];
+  function tamanoLegible(b) {
+    if (b < 1024) return b + ' B';
+    if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+    return (b / 1024 / 1024).toFixed(1) + ' MB';
+  }
+  function programarRecursos() {
+    if (state.recursos === null) return;   // aún no se ha abierto la pestaña
+    clearTimeout(recTimer);
+    recTimer = setTimeout(cargarRecursos, 600);
+  }
+  async function cargarRecursos() {
+    const r = await api('GET', '/api/recursos');
+    if (!r.ok) { $('recursos-contador').textContent = 'Error: ' + errTxt(r); return; }
+    state.recursos = Array.isArray(r.data) ? r.data : [];
+    if (state.recSel && !state.recursos.some((x) => x.ruta === state.recSel)) state.recSel = null;
+    pintarRecursos();
+  }
+  function pintarRecursos() {
+    const todos = state.recursos || [], cont = $('lista-recursos');
+    const q = normTxt($('recursos-filtro').value.trim());
+    const lista = q ? todos.filter((x) => normTxt([x.ruta, ...(x.etiquetas || [])].join(' ')).includes(q)) : todos;
+    cont.textContent = '';
+    $('recursos-contador').textContent = todos.length
+      ? (q ? lista.length + ' de ' + todos.length : todos.length) + (todos.length === 1 ? ' fichero' : ' ficheros')
+      : 'Figuras y tablas';
+    const grupos = new Map();
+    for (const it of lista) { if (!grupos.has(it.carpeta)) grupos.set(it.carpeta, []); grupos.get(it.carpeta).push(it); }
+    for (const [carpeta, items] of grupos) {
+      const det = el('details', { class: 'nav-grupo rec-grupo', open: true },
+        el('summary', { text: carpeta + ' (' + items.length + ')' }));
+      for (const it of items) det.append(filaRecurso(it));
+      cont.append(det);
+    }
+    pintarPrevia();
+  }
+  function filaRecurso(it) {
+    const mini = el('span', { class: 'rec-miniatura' });
+    if (EXT_MINIATURA.includes(it.ext)) mini.append(el('img', { src: urlRecurso(it), alt: '', loading: 'lazy' }));
+    else mini.append(icono(it.ext === 'tex' || it.ext === 'csv' ? 'i-tabla' : 'i-fichero'));
+    const etq = (it.etiquetas || []).length ? it.etiquetas.join(', ') : 'sin etiqueta';
+    const uso = it.usados ? 'usado en ' + it.usados + (it.usados === 1 ? ' fichero' : ' ficheros') : 'sin referencias';
+    const f = filaNav('rec-item' + (it.ruta === state.recSel ? ' activa' : ''),
+      () => seleccionarRecurso(it.ruta),
+      mini,
+      el('span', { class: 'rec-info' },
+        el('span', { class: 'rec-nombre', text: it.nombre + '.' + it.ext }),
+        el('span', { class: 'rec-meta', text: tamanoLegible(it.bytes) + ' · ' + uso + ' · ' + etq })));
+    f.dataset.ruta = it.ruta;
+    f.title = it.ruta;
+    f.addEventListener('dblclick', () => insertarRecurso(it, false));
+    return f;
+  }
+  function seleccionarRecurso(ruta) {
+    state.recSel = ruta;
+    document.querySelectorAll('#lista-recursos .rec-item').forEach((n) => n.classList.toggle('activa', n.dataset.ruta === ruta));
+    pintarPrevia();
+  }
+  async function textoRecurso(it) {
+    try {
+      const r = await fetch(urlRecurso(it), { headers: cabeceras() });
+      if (!r.ok) return 'Error HTTP ' + r.status;
+      const t = await r.text();
+      return t.length > 4000 ? t.slice(0, 4000) + '\n… (recortado a 4000 caracteres)' : t;
+    } catch (e) { return 'Sin conexión con el servidor: ' + e.message; }
+  }
+  function pintarPrevia() {
+    const cont = $('recursos-previa');
+    const it = (state.recursos || []).find((x) => x.ruta === state.recSel);
+    cont.textContent = '';
+    cont.hidden = !it;
+    if (!it) return;
+    cont.append(
+      el('div', { class: 'rec-ruta', text: it.ruta }),
+      el('div', { class: 'rec-acciones' },
+        el('button', { text: 'Insertar', title: 'Inserta la referencia en el cursor del editor', disabled: !it.insertar, onclick: () => insertarRecurso(it, false) }),
+        el('button', { text: 'Insertar entorno', title: 'Inserta el entorno completo (\\caption vacío para que lo escribas tú)', disabled: !it.entorno, onclick: () => insertarRecurso(it, true) }),
+        el('button', { text: 'Copiar etiqueta', title: 'Copia la etiqueta existente o la sugerida', onclick: () => copiarEtiqueta(it) })));
+    if (EXT_MINIATURA.includes(it.ext)) {
+      cont.append(el('img', { src: urlRecurso(it), alt: 'Vista previa de ' + it.ruta }));
+    } else if (it.ext === 'pdf') {
+      cont.append(el('iframe', { src: urlRecurso(it), title: 'Vista previa de ' + it.ruta }));
+    } else if (EXT_TEXTO.includes(it.ext)) {
+      const pre = el('pre', { text: 'Cargando…' });
+      cont.append(pre);
+      textoRecurso(it).then((t) => { if (state.recSel === it.ruta) pre.textContent = t; });
+    } else {
+      cont.append(el('p', { class: 'ayuda', text: 'Sin vista previa para este tipo de fichero.' }));
+    }
+  }
+  function insertarRecurso(it, entorno) {
+    const txt = entorno ? it.entorno : it.insertar;
+    if (!txt) { mensaje('Este tipo de fichero no se puede insertar.', true); return; }
+    if (!state.path) { mensaje('Abre un fichero primero.', true); return; }
+    insertarEnCursor(txt);
+  }
+  async function copiarTexto(t) {
+    try { await navigator.clipboard.writeText(t); return true; } catch (e) { /* sin permiso: alternativa */ }
+    const ta = el('textarea', { style: 'position:fixed;left:-9999px;top:0', 'aria-hidden': 'true' });
+    ta.value = t;
+    document.body.append(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+  async function copiarEtiqueta(it) {
+    const existente = (it.etiquetas || [])[0];
+    const etq = existente || it.etiqueta_sugerida;
+    if (await copiarTexto(etq)) mensaje('Etiqueta copiada: ' + etq + (existente ? '' : ' (sugerida, aún no existe en el proyecto)'));
+    else mensaje('No se pudo copiar al portapapeles. Etiqueta: ' + etq, true);
+  }
+  function iniciarRecursos() {
+    $('btn-recursos-tabla').addEventListener('click', () => $('btn-tabla').click());
+    $('btn-recursos-figura').addEventListener('click', () => $('btn-figura').click());
+    $('btn-recursos-png').addEventListener('click', () => $('btn-png').click());
+    $('btn-recursos-refrescar').addEventListener('click', cargarRecursos);
+    $('recursos-filtro').addEventListener('input', pintarRecursos);
+    $('btn-png').addEventListener('click', dialogoPNG);
+  }
+
+  // --- Importar PNG: carpeta capNN, nombre saneado, confirmación explícita antes de sobrescribir
+  const capDeFichero = (p) => { const m = /^capitulos\/(\d{2})_/.exec(p || ''); return m ? 'cap' + m[1] : ''; };
+  function capsConocidos() {
+    const s = new Set();
+    for (const f of state.ficheros || []) { const m = /^capitulos\/(\d{2})_/.exec(f.path); if (m) s.add('cap' + m[1]); }
+    for (const r of state.recursos || []) { const m = /^figuras\/(cap\d{2})(?:\/|$)/.exec(r.carpeta); if (m) s.add(m[1]); }
+    return [...s].sort();
+  }
+  const sanearNombrePng = (n) => normTxt(String(n || '').replace(/\.png$/i, ''))
+    .replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 100) || 'figura';
+  const MAX_PNG = 20 * 1024 * 1024;
+  function leerBase64(file) {
+    return new Promise((ok, mal) => {
+      const fr = new FileReader();
+      fr.onload = () => ok(String(fr.result).split(',')[1] || '');
+      fr.onerror = () => mal(fr.error);
+      fr.readAsDataURL(file);
+    });
+  }
+
+  async function dialogoPNG() {
+    const prev = { carpeta: capDeFichero(state.path), nombre: '', file: null, url: null, b64: null };
+    let error = '';
+    let resultado = null;
+    try {
+      for (;;) {
+        const info = el('p', { class: 'ayuda', text: prev.file ? 'Archivo: ' + prev.file.name + ' (' + tamanoLegible(prev.file.size) + ')' : 'Ningún archivo elegido.' });
+        const vista = el('img', { class: 'png-previa', alt: 'Vista previa del PNG', src: prev.url || null, hidden: !prev.url });
+        const inpFile = el('input', { type: 'file', id: 'png-archivo', accept: 'image/png' });
+        const campoNombre = el('input', { type: 'text', id: 'png-nombre', placeholder: 'mapa_costa', value: prev.nombre, autocomplete: 'off' });
+        inpFile.addEventListener('change', () => {
+          const f = inpFile.files && inpFile.files[0];
+          if (!f) return;
+          if (!/\.png$/i.test(f.name) && f.type !== 'image/png') { errorDialogo('El archivo debe ser un PNG.'); return; }
+          if (f.size > MAX_PNG) { errorDialogo('El PNG supera 20 MB (' + tamanoLegible(f.size) + ').'); return; }
+          errorDialogo('');
+          if (prev.url) URL.revokeObjectURL(prev.url);
+          const autoAnt = prev.file ? sanearNombrePng(prev.file.name) : '';
+          prev.file = f; prev.b64 = null;
+          prev.url = URL.createObjectURL(f);
+          vista.src = prev.url; vista.hidden = false;
+          info.textContent = 'Archivo: ' + f.name + ' (' + tamanoLegible(f.size) + ')';
+          if (!campoNombre.value.trim() || campoNombre.value === autoAnt) campoNombre.value = sanearNombrePng(f.name);
+        });
+        const cuerpo = el('div', null,
+          el('datalist', { id: 'png-caps' }, ...capsConocidos().map((c) => el('option', { value: c }))),
+          el('label', { class: 'campo' }, 'Archivo PNG (máx. 20 MB)', inpFile),
+          info,
+          el('label', { class: 'campo' }, state.tesis ? 'Carpeta destino (figuras/capNN)' : 'Subcarpeta de figuras/, con la forma capNN (opcional)',
+            el('input', { type: 'text', id: 'png-carpeta', placeholder: 'cap03', value: prev.carpeta, list: 'png-caps', autocomplete: 'off' })),
+          el('label', { class: 'campo' }, 'Nombre del fichero (sin .png; letras minúsculas, números, _ y -)', campoNombre),
+          vista);
+        const p = dialogo('Importar PNG', cuerpo, [
+          { texto: 'Cancelar', valor: 'no' },
+          {
+            texto: 'Importar', valor: 'ok', cls: 'primario',
+            alPulsar: async () => {
+              const carpeta = $('png-carpeta').value.trim(), nombre = $('png-nombre').value.trim();
+              if (!prev.file) { errorDialogo('Elige un archivo PNG.'); return false; }
+              if (!/^cap\d{2}$/.test(carpeta) && (carpeta || state.tesis)) { errorDialogo('La carpeta debe ser capNN, con dos dígitos (p. ej. cap03).'); return false; }
+              if (!/^[a-z0-9_-]+$/.test(nombre)) { errorDialogo('El nombre solo admite minúsculas, números, _ y -.'); return false; }
+              prev.carpeta = carpeta; prev.nombre = nombre;
+              return true;
+            },
+          },
+        ]);
+        errorDialogo(error);   // dialogo() ya montó la ventana: muestra el error del intento anterior
+        error = '';
+        if ((await p) !== 'ok') return;
+        if (prev.b64 === null) {
+          try { prev.b64 = await leerBase64(prev.file); } catch (e) { error = 'No se pudo leer el archivo.'; continue; }
+        }
+        const cuerpoReq = { carpeta: prev.carpeta, nombre: prev.nombre, datos_b64: prev.b64, sobrescribir: false };
+        let r = await api('POST', '/api/import_png', cuerpoReq);
+        if (r.status === 409 && r.data.existe) {
+          const dec = await dialogo('El fichero ya existe',
+            el('p', { text: 'Ya existe ' + (r.data.fichero || ('figuras/' + (prev.carpeta ? prev.carpeta + '/' : '') + prev.nombre + '.png')) + '. ¿Sobrescribir?' }),
+            [
+              { texto: 'Sobrescribir', valor: 'sobrescribir', cls: 'peligro' },
+              { texto: 'Cambiar nombre', valor: 'renombrar' },
+              { texto: 'Cancelar', valor: 'cancelar' },
+            ]);
+          if (dec === 'renombrar') continue;
+          if (dec !== 'sobrescribir') return;
+          r = await api('POST', '/api/import_png', { ...cuerpoReq, sobrescribir: true });
+        }
+        if (!r.ok) { error = errTxt(r); continue; }
+        resultado = r.data;
+        break;
+      }
+    } finally {
+      if (prev.url) URL.revokeObjectURL(prev.url);
+    }
+    cargarRecursos();
+    const d = resultado;
+    const nota = el('p', { class: 'ayuda', text: 'Entorno propuesto. El \\caption{} queda vacío: lo escribes tú.' });
+    const acc = await dialogo(d.sobrescrito ? 'PNG sobrescrito' : 'PNG importado',
+      el('div', null, el('p', { text: d.fichero + ' (' + tamanoLegible(d.bytes) + ')' }), el('pre', { text: d.entorno }), nota),
+      [
+        { texto: 'Cerrar', valor: 'cerrar' },
+        {
+          texto: 'Copiar', valor: 'copiar',
+          alPulsar: async () => {
+            nota.textContent = (await copiarTexto(d.entorno)) ? 'Copiado al portapapeles.' : 'No se pudo copiar al portapapeles.';
+            return false;
+          },
+        },
+        { texto: 'Insertar en el cursor', valor: 'insertar', cls: 'primario' },
+      ]);
+    if (acc === 'insertar') {
+      if (!state.path) mensaje('Abre un fichero primero para insertar el entorno.', true);
+      else insertarEnCursor(d.entorno);
+    }
+  }
+
+  function iniciarNavegacion() {
+    iniciarLTabs();
+    iniciarRecursos();
+    iniciarPaleta();
+    iniciarMeta();
+    iniciarBusqueda();
+    iniciarControlesPdf();
+    cm.on('change', () => programarEsquema());
+    cm.on('cursorActivity', () => resaltarEsquemaActivo(false));
+  }
+
+  /* ===================== 12c. Inicio: proyectos y plantillas ===================== */
+  const INI = { datos: null, elegida: null, ocupado: false };
+  function iniError(txt) { $('ini-error').textContent = txt || ''; $('ini-error').hidden = !txt; }
+  async function mostrarInicio(datos) {
+    if (!datos) {
+      const r = await api('GET', '/api/inicio');
+      if (!r.ok) { mensaje(errTxt(r), true); return; }
+      datos = r.data;
+    }
+    iniError('');
+    INI.elegida = null;
+    pintarInicio(datos);
+    $('btn-ini-volver').hidden = !PROYECTO;
+    $('inicio').hidden = false;
+    const primero = $('ini-recientes').querySelector('button:not(:disabled)');
+    (primero || $('ini-nombre')).focus();
+  }
+  function cerrarInicio() { if (PROYECTO && !INI.ocupado) { $('inicio').hidden = true; cm.focus(); } }
+
+  function pintarInicio(d) {
+    INI.datos = d;
+    const rec = $('ini-recientes'); rec.textContent = '';
+    for (const p of d.recientes) {
+      const actual = d.actual && d.actual.ruta.toLowerCase() === p.ruta.toLowerCase();
+      rec.append(el('div', { class: 'ini-fila' },
+        el('button', { class: 'ini-proy', type: 'button', disabled: !p.existe, title: p.ruta, onclick: () => (actual && PROYECTO ? cerrarInicio() : abrirProyecto(p.ruta)) },
+          el('span', { class: 'ini-txt' }, el('b', { text: p.nombre }),
+            el('small', { text: !p.existe ? 'No se encuentra: ' + p.ruta : (actual ? 'Abierto · ' : '') + p.ruta }))),
+        el('button', { class: 'solo-icono', type: 'button', title: 'Quitar de la lista (no borra nada)', 'aria-label': 'Quitar ' + p.nombre + ' de la lista',
+          onclick: () => iniPedir('/api/proyecto_olvidar', { ruta: p.ruta }) }, icono('i-cerrar'))));
+    }
+    if (!d.recientes.length) rec.append(el('p', { class: 'ayuda', text: 'Aún no hay proyectos en la lista.' }));
+
+    const sirve = (id) => d.plantillas.some((p) => p.id === id && p.existe);
+    if (!sirve(INI.elegida)) INI.elegida = (d.plantillas.find((p) => p.predeterminada && p.existe) || d.plantillas.find((p) => p.existe) || {}).id;
+    const cont = $('ini-plantillas'); cont.textContent = '';
+    for (const p of d.plantillas) {
+      const radio = el('input', { type: 'radio', name: 'ini-plantilla', disabled: !p.existe, onchange: () => { INI.elegida = p.id; } });
+      radio.checked = p.id === INI.elegida;
+      cont.append(el('div', { class: 'ini-plant' },
+        el('label', { title: p.incluida ? null : p.ruta }, radio, el('span', { class: 'ini-txt' }, el('b', { text: p.nombre }),
+          el('small', { text: p.incluida ? 'Secciones, tabla, ecuación y bibliografía' : (p.existe ? '' : 'No se encuentra: ') + p.ruta }))),
+        p.predeterminada ? el('span', { class: 'ini-pred', text: 'Predeterminada' })
+          : p.existe && el('button', { type: 'button', text: 'Predeterminar', title: 'Dejarla marcada cada vez que crees un proyecto',
+            onclick: () => { INI.elegida = p.id; iniPedir('/api/plantilla', { accion: 'predeterminada', id: p.id }); } }),
+        !p.incluida && el('button', { class: 'solo-icono', type: 'button', title: 'Quitar de las plantillas (no borra la carpeta)',
+          'aria-label': 'Quitar la plantilla ' + p.nombre, onclick: () => iniPedir('/api/plantilla', { accion: 'quitar', id: p.id }) }, icono('i-cerrar'))));
+    }
+    $('ini-destino').textContent = 'Se creará una copia en ' + d.destino + '\\';
+  }
+  async function iniPedir(url, cuerpo) {
+    const r = await api('POST', url, cuerpo);
+    if (!r.ok) { iniError(errTxt(r)); return; }
+    iniError(''); pintarInicio(r.data);
+  }
+
+  // Al cambiar de proyecto se recarga la página: nada del anterior queda en memoria
+  async function irAProyecto(url, cuerpo) {
+    if (INI.ocupado) return { ok: false, data: { error: 'Espera un momento.' } };
+    if (PROYECTO && !(await guardarSiSucio())) return { ok: false, data: { error: 'Hay cambios sin guardar en el proyecto abierto. Resuélvelos antes de cambiar.' } };
+    if (PROYECTO) { guardarPosPdf(); guardarSesion(); }
+    INI.ocupado = true; $('btn-ini-crear').disabled = true;
+    const r = await api('POST', url, cuerpo);
+    if (r.ok) { location.reload(); return r; }
+    INI.ocupado = false; $('btn-ini-crear').disabled = false;
+    return r;
+  }
+  // Si la carpeta tiene varios documentos principales, se pregunta cuál
+  async function elegirPrincipal(lista) {
+    return dialogo('¿Cuál es el documento principal?', el('p', { text: 'Es el que se compila.' }),
+      [{ texto: 'Cancelar', valor: null }, ...lista.slice(0, 8).map((n) => ({ texto: n, valor: n }))]);
+  }
+  async function abrirProyecto(ruta) {
+    let r = await irAProyecto('/api/proyecto_abrir', { ruta });
+    if (!r.ok && r.data.elegir_principal) {
+      const principal = await elegirPrincipal(r.data.elegir_principal);
+      if (!principal) return;
+      r = await irAProyecto('/api/proyecto_abrir', { ruta, principal });
+    }
+    if (!r.ok) iniError(errTxt(r));
+  }
+  async function pedirCarpeta(titulo, ayuda, boton) {
+    const inp = el('input', { type: 'text', id: 'ini-ruta', placeholder: 'C:\\documentos\\articulo', autocomplete: 'off', spellcheck: 'false' });
+    const ex = el('button', { type: 'button', text: 'Examinar…' });
+    ex.addEventListener('click', async () => {
+      ex.disabled = true; errorDialogo('');
+      const r = await api('POST', '/api/elegir_carpeta');
+      ex.disabled = false;
+      if (!r.ok) errorDialogo(errTxt(r)); else if (r.data.ruta) inp.value = r.data.ruta;
+    });
+    const v = await dialogo(titulo, el('div', null, el('p', { class: 'ayuda', text: ayuda }),
+      el('label', { class: 'campo' }, 'Carpeta', el('span', { class: 'con-boton' }, inp, ex))),
+    [{ texto: 'Cancelar', valor: false }, { texto: boton, valor: true, cls: 'primario',
+      alPulsar: () => { if (inp.value.trim()) return true; errorDialogo('Indica la carpeta.'); return false; } }]);
+    return v ? inp.value.trim() : null;
+  }
+  async function anadirPlantilla() {
+    const ruta = await pedirCarpeta('Usar una carpeta como plantilla',
+      'Debe tener un documento LaTeX. Quedará como plantilla predeterminada. La carpeta no se modifica: cada proyecto nuevo empieza con una copia de todo su contenido.', 'Añadir plantilla');
+    if (!ruta) return;
+    const cuerpo = { accion: 'anadir', ruta };
+    let r = await api('POST', '/api/plantilla', cuerpo);
+    if (!r.ok && r.data.elegir_principal) {
+      cuerpo.principal = await elegirPrincipal(r.data.elegir_principal);
+      if (!cuerpo.principal) return;
+      r = await api('POST', '/api/plantilla', cuerpo);
+    }
+    if (!r.ok) { iniError(errTxt(r)); return; }
+    INI.elegida = null; iniError(''); pintarInicio(r.data);
+  }
+  function iniciarInicio() {
+    $('btn-proyectos').addEventListener('click', () => mostrarInicio());
+    $('btn-ini-volver').addEventListener('click', cerrarInicio);
+    $('btn-ini-abrir').addEventListener('click', async () => {
+      const ruta = await pedirCarpeta('Abrir un proyecto', 'La carpeta que contiene el documento LaTeX. Los ficheros de la compilación se guardan en su subcarpeta build.', 'Abrir');
+      if (ruta) abrirProyecto(ruta);
+    });
+    $('btn-ini-plantilla').addEventListener('click', anadirPlantilla);
+    $('ini-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const nombre = $('ini-nombre').value.trim();
+      if (!nombre) { iniError('Escribe el nombre del proyecto.'); $('ini-nombre').focus(); return; }
+      const r = await irAProyecto('/api/proyecto_nuevo', { nombre, plantilla: INI.elegida });
+      if (!r.ok) iniError(errTxt(r));
+    });
+    $('inicio').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); cerrarInicio(); } });
+  }
+
+  /* ===================== 13. Arranque ===================== */
+  window.__editor = { cm, openFile, state, contarPalabras };
+
+  actualizarBloqueo();
+  iniciarTema();
+  iniciarSeparadores();
+  iniciarPlegado();
+  iniciarMenus();
+  iniciarPestanasPanel();
+  iniciarTabsFicheros();
+  iniciarBarraEstado();
+  iniciarNavegacion();
+  iniciarInicio();
+
+  (async function init() {
+    if (!TOKEN) { mensaje('Falta el token: abre la URL impresa por el servidor.', true); return; }
+    const ini = await api('GET', '/api/inicio');
+    if (!ini.ok) { mensaje(errTxt(ini), true); return; }
+    if (!ini.data.actual) { mostrarInicio(ini.data); return; }
+    PROYECTO = ini.data.actual.id;
+    iniciarVisor();
+    const [rp] = await Promise.all([api('GET', '/api/pdf_info'), cargarArbol(), refrescarCompletions()]);
+    if (rp.ok) {
+      let g = null;
+      try { g = JSON.parse(lsGet(clavePdf())); } catch (e) { /* ilegible: se empieza por la página 1 */ }
+      pintarInfoPdf(rp.data.pdf);
+      PDF.listo.then(() => {
+        if (g && PDF.v) {
+          if (g.pos && typeof g.pos === 'object') PDF.pos = g.pos;
+          if (/^(page-width|page-fit|[\d.]+)$/.test(g.escala)) PDF.v.ponerEscala(g.escala);
+        }
+        PDF.clave = (rp.data.pdf && rp.data.pdf.solo) || '';
+        if (rp.data.pdf) recargarPdf(rp.data.pdf);
+      });
+    }
+    cargarTodos();
+    refrescarMeta();
+    await restaurarSesion();
+    if (!state.path && !state.tesis && state.principal) await openFile(state.principal);
+    const pend = ficherosConBorrador().filter((p) => p !== state.path);
+    if (pend.length && $('modal-fondo').hidden) {
+      const elec = await dialogo('Hay texto que no llegó a guardarse',
+        el('p', { text: 'Elige un fichero para revisarlo. Los demás se ofrecerán al abrirlos.' }),
+        [{ texto: 'Ahora no', valor: null }, ...pend.slice(0, 5).map((p) => ({ texto: p, valor: p }))]);
+      if (elec) openFile(elec);
+    }
+  })();
+})();

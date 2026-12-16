@@ -1,0 +1,7 @@
+build/
+__pycache__/
+*.pyc
+.pytest_cache/
+tools/editor/config.json
+tools/editor/.respaldos/
+tools/editor/.copias/

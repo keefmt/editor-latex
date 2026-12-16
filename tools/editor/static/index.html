@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Editor LaTeX</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+/* Tema antes del primer pintado (evita parpadeo): elección guardada o prefers-color-scheme */
+(function () {
+  var t = null;
+  try { t = localStorage.getItem('editor_tema'); } catch (e) {}
+  if (t !== 'claro' && t !== 'oscuro') {
+    t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'oscuro' : 'claro';
+  }
+  document.documentElement.setAttribute('data-tema', t);
+})();
+</script>
+<link rel="stylesheet" href="static/vendor/codemirror.min.css">
+<link rel="stylesheet" href="static/vendor/addon/hint/show-hint.min.css">
+<link rel="stylesheet" href="static/vendor/addon/fold/foldgutter.min.css">
+<link rel="stylesheet" href="static/vendor/pdfjs/pdf_viewer.css">
+<link rel="stylesheet" href="static/app.css">
+</head>
+<body>
+<!-- Sprite de iconos: 16 px, trazo 1.5, currentColor -->
+<svg hidden xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <symbol id="i-play" viewBox="0 0 16 16"><path d="M4.5 3l8 5-8 5z"/></symbol>
+    <symbol id="i-guardar" viewBox="0 0 16 16"><path d="M3 2.5h8.5l2 2V13a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5z"/><path d="M5 2.5V6h5V2.5"/><path d="M5 13.5v-4h6v4"/></symbol>
+    <symbol id="i-tabla" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1"/><path d="M2 6.5h12M2 9.8h12M6 3v10"/></symbol>
+    <symbol id="i-figura" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1"/><circle cx="5.5" cy="6.5" r="1"/><path d="M2.5 12l3.5-3.5 2.5 2.5 2-2 3 3"/></symbol>
+    <symbol id="i-git" viewBox="0 0 16 16"><circle cx="4.5" cy="4" r="1.5"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="11.5" cy="7" r="1.5"/><path d="M4.5 5.5v5M4.5 9c0-1.8 1.5-2 5.5-2"/></symbol>
+    <symbol id="i-sol" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M12.6 3.4l-1 1M4.4 11.6l-1 1"/></symbol>
+    <symbol id="i-luna" viewBox="0 0 16 16"><path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7z"/></symbol>
+    <symbol id="i-carpeta" viewBox="0 0 16 16"><path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-fichero" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/></symbol>
+    <symbol id="i-alerta" viewBox="0 0 16 16"><path d="M8 2.5l6 10.5H2z"/><path d="M8 6.5v3M8 11.3v.2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.5 3.5L13 4.5"/></symbol>
+    <symbol id="i-buscar" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4"/><path d="M10 10l3.5 3.5"/></symbol>
+    <symbol id="i-lista" viewBox="0 0 16 16"><path d="M6 4h8M6 8h8M6 12h8M2.5 4h.5M2.5 8h.5M2.5 12h.5"/></symbol>
+    <symbol id="i-esquema" viewBox="0 0 16 16"><path d="M2.5 3.5h11M5 7h8.5M5 10.5h8.5M7.5 14h6"/><path d="M2.5 7v.01M2.5 10.5v.01"/></symbol>
+    <symbol id="i-todo" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M5.2 8.2l1.9 1.9 3.7-3.9"/></symbol>
+    <symbol id="i-imagen" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><circle cx="10.5" cy="6" r="1.2"/><path d="M2.5 12l3.2-3.6 2.3 2.3 1.7-1.7 3.8 3.4"/></symbol>
+    <symbol id="i-refrescar" viewBox="0 0 16 16"><path d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1"/><path d="M13.5 2.5v2.8h-2.8"/></symbol>
+    <symbol id="i-arriba" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4"/></symbol>
+    <symbol id="i-abajo" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+    <symbol id="i-mas" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
+    <symbol id="i-menos" viewBox="0 0 16 16"><path d="M3.5 8h9"/></symbol>
+    <symbol id="i-cerrar" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></symbol>
+    <symbol id="i-mira" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4"/><path d="M8 1.5V4M8 12v2.5M1.5 8H4M12 8h2.5"/></symbol>
+    <symbol id="i-reloj" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.2 1.4"/></symbol>
+    <symbol id="i-lapiz" viewBox="0 0 16 16"><path d="M3 13l.7-2.9 7-7 2.2 2.2-7 7z"/></symbol>
+    <symbol id="i-descargar" viewBox="0 0 16 16"><path d="M8 2.5v7.5M4.8 7L8 10.2 11.2 7M3 13.5h10"/></symbol>
+    <symbol id="i-izq" viewBox="0 0 16 16"><path d="M10 3.5L5.5 8l4.5 4.5"/></symbol>
+    <symbol id="i-der" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5"/></symbol>
+    <symbol id="i-puntos" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.1" fill="currentColor"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor"/></symbol>
+    <symbol id="i-grafica" viewBox="0 0 16 16"><path d="M2.5 2v11.5H14"/><path d="M5 10.5l3-3.5 2 2 3.5-4.5"/></symbol>
+    <symbol id="i-concentrar" viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></symbol>
+  </defs>
+</svg>
+
+<header id="cabecera">
+  <button id="btn-proyectos" class="titulo" title="Cambiar de proyecto o crear uno nuevo"><svg class="icono"><use href="#i-carpeta"/></svg><span id="nombre-proyecto">Proyectos</span><svg class="icono"><use href="#i-abajo"/></svg></button>
+  <span id="nombre-fichero" class="nombre-fichero" hidden></span>
+  <span id="indicador" class="indicador">&nbsp;</span>
+  <span class="espaciador"></span>
+  <span id="mensaje" class="mensaje" role="status"></span>
+  <button id="btn-insertar" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-insertar" title="Insertar una tabla, una figura o un PNG"><svg class="icono"><use href="#i-mas"/></svg>Insertar<svg class="icono"><use href="#i-abajo"/></svg></button>
+  <button id="btn-historial" title="Versiones anteriores del fichero abierto: comparar y restaurar"><svg class="icono"><use href="#i-reloj"/></svg>Historial</button>
+  <button id="btn-version" title="Commit local de los ficheros que elijas (nunca push)"><svg class="icono"><use href="#i-git"/></svg>Guardar versión</button>
+  <button id="btn-concentrar" class="solo-icono" title="Modo concentración (Alt+3)" aria-label="Modo concentración (Alt+3)"><svg class="icono"><use href="#i-concentrar"/></svg></button>
+  <button id="btn-tema" class="solo-icono" title="Cambiar tema claro/oscuro" aria-label="Cambiar tema claro/oscuro"><svg class="icono"><use id="icono-tema" href="#i-luna"/></svg></button>
+</header>
+
+<main id="vista-editor" class="vista">
+  <aside id="columna-izq" aria-label="Navegación">
+    <div class="ltabs" role="tablist" aria-label="Paneles de navegación">
+      <button id="ltab-ficheros" class="activa" role="tab" aria-selected="true" aria-controls="arbol" data-ltab="ficheros" title="Ficheros" aria-label="Ficheros"><svg class="icono"><use href="#i-carpeta"/></svg><span class="ltab-txt">Ficheros</span></button>
+      <button id="ltab-esquema" role="tab" aria-selected="false" aria-controls="panel-esquema" data-ltab="esquema" title="Esquema del documento" aria-label="Esquema del documento"><svg class="icono"><use href="#i-esquema"/></svg><span class="ltab-txt">Esquema</span></button>
+      <button id="ltab-todos" role="tab" aria-selected="false" aria-controls="panel-todos" data-ltab="todos" title="TODOs del proyecto" aria-label="TODOs del proyecto"><svg class="icono"><use href="#i-todo"/></svg><span class="ltab-txt">Pendientes</span><span id="ltab-todos-n" class="insignia aviso" hidden></span></button>
+      <button id="ltab-buscar" role="tab" aria-selected="false" aria-controls="panel-buscar" data-ltab="buscar" title="Buscar en el proyecto (Ctrl+Shift+F)" aria-label="Buscar en el proyecto"><svg class="icono"><use href="#i-buscar"/></svg><span class="ltab-txt">Buscar</span></button>
+      <button id="ltab-recursos" role="tab" aria-selected="false" aria-controls="panel-recursos" data-ltab="recursos" title="Figuras y tablas" aria-label="Figuras y tablas"><svg class="icono"><use href="#i-imagen"/></svg><span class="ltab-txt">Figuras</span></button>
+    </div>
+    <div id="arbol" class="lpanel" role="tabpanel" aria-label="Ficheros"></div>
+    <div id="panel-esquema" class="lpanel" role="tabpanel" aria-label="Esquema" hidden>
+      <div id="lista-esquema" class="lista-nav"></div>
+      <p id="esquema-vacio" class="vacio-nav">Sin secciones en este fichero.</p>
+    </div>
+    <div id="panel-todos" class="lpanel" role="tabpanel" aria-label="TODOs" hidden>
+      <div class="lpanel-barra">
+        <strong id="todos-contador">TODOs</strong>
+        <button id="btn-todos-refrescar" class="solo-icono" title="Refrescar TODOs" aria-label="Refrescar TODOs"><svg class="icono"><use href="#i-refrescar"/></svg></button>
+      </div>
+      <div id="lista-todos" class="lista-nav"></div>
+    </div>
+    <div id="panel-buscar" class="lpanel" role="tabpanel" aria-label="Buscar" hidden>
+      <form id="form-buscar" class="form-buscar" role="search">
+        <div class="buscar-fila">
+          <input id="buscar-q" type="text" placeholder="Buscar en el proyecto…" aria-label="Texto a buscar" autocomplete="off" spellcheck="false">
+          <button id="btn-buscar" type="submit" class="solo-icono primario" title="Buscar" aria-label="Buscar"><svg class="icono"><use href="#i-buscar"/></svg></button>
+        </div>
+        <div class="buscar-opciones">
+          <label><input id="buscar-re" type="checkbox"> Regex</label>
+          <label><input id="buscar-mayus" type="checkbox"> Aa</label>
+        </div>
+      </form>
+      <div id="buscar-estado" class="lpanel-estado" role="status"></div>
+      <div id="lista-buscar" class="lista-nav"></div>
+    </div>
+    <div id="panel-recursos" class="lpanel" role="tabpanel" aria-label="Figuras y tablas" hidden>
+      <div class="lpanel-barra rec-barra">
+        <strong id="recursos-contador">Figuras y tablas</strong>
+        <span class="rec-botones">
+          <button id="btn-recursos-tabla" class="solo-icono" title="Insertar tabla desde CSV/Excel" aria-label="Insertar tabla desde CSV/Excel"><svg class="icono"><use href="#i-tabla"/></svg></button>
+          <button id="btn-recursos-figura" class="solo-icono" title="Insertar figura desde script" aria-label="Insertar figura desde script"><svg class="icono"><use href="#i-grafica"/></svg></button>
+          <button id="btn-recursos-png" class="solo-icono" title="Importar un PNG a figuras/capNN/" aria-label="Importar un PNG a figuras/capNN/"><svg class="icono"><use href="#i-imagen"/></svg></button>
+          <button id="btn-recursos-refrescar" class="solo-icono" title="Refrescar la lista" aria-label="Refrescar la lista"><svg class="icono"><use href="#i-refrescar"/></svg></button>
+        </span>
+      </div>
+      <div class="rec-filtro"><input id="recursos-filtro" type="text" placeholder="Filtrar por nombre, carpeta o etiqueta…" aria-label="Filtrar figuras y tablas" autocomplete="off" spellcheck="false"></div>
+      <div id="lista-recursos" class="rec-lista"></div>
+      <p id="recursos-vacio" class="vacio-nav">Sin figuras ni tablas.</p>
+      <div id="recursos-previa" class="rec-previa" hidden></div>
+    </div>
+  </aside>
+  <div id="sep-1" class="separador" role="separator" aria-orientation="vertical" aria-label="Redimensionar árbol" tabindex="0"></div>
+  <button id="btn-plegar-izq" class="btn-plegar" aria-expanded="true" aria-controls="columna-izq" title="Ocultar panel izquierdo (Alt+1)" aria-label="Ocultar panel izquierdo (Alt+1)"><svg class="icono"><use id="icono-plegar-izq" href="#i-izq"/></svg></button>
+
+  <section id="centro">
+    <div id="abiertos" class="abiertos" role="tablist" aria-label="Ficheros abiertos" hidden></div>
+    <div id="aviso-guardado" class="aviso-disco aviso-fallo" role="alert" hidden>
+      <span id="aviso-guardado-texto"></span>
+      <button id="btn-reintentar">Reintentar</button>
+    </div>
+    <div id="aviso-codificacion" class="aviso-disco" hidden>
+      <span>Este fichero no está en UTF-8 y se muestra en solo lectura, interpretado como Windows-1252. Si los acentos se ven bien, puedes convertirlo.</span>
+      <button id="btn-convertir">Convertir a UTF-8</button>
+    </div>
+    <p id="centro-vacio" class="centro-vacio">Abre un fichero de la izquierda para empezar a escribir.</p>
+    <div id="aviso-disco" class="aviso-disco" hidden>
+      <span id="aviso-disco-texto"></span>
+      <button id="btn-recargar-disco">Recargar del disco</button>
+    </div>
+    <div id="barra-buscar" class="barra-buscar" role="search" aria-label="Buscar en este fichero" hidden>
+      <div class="bb-fila">
+        <input id="aqui-q" type="text" placeholder="Buscar en este fichero" aria-label="Buscar en este fichero" autocomplete="off" spellcheck="false">
+        <button id="btn-aqui-ant" class="solo-icono" title="Anterior (Mayús+Enter)" aria-label="Anterior"><svg class="icono"><use href="#i-arriba"/></svg></button>
+        <button id="btn-aqui-sig" class="solo-icono" title="Siguiente (Enter o F3)" aria-label="Siguiente"><svg class="icono"><use href="#i-abajo"/></svg></button>
+        <button id="btn-aqui-cerrar" class="solo-icono" title="Cerrar (Esc)" aria-label="Cerrar la búsqueda"><svg class="icono"><use href="#i-cerrar"/></svg></button>
+      </div>
+      <div id="fila-reemplazar" class="bb-fila" hidden>
+        <input id="aqui-nuevo" type="text" placeholder="Reemplazar por" aria-label="Reemplazar por" title="Con Regex, $1…$9 y $&amp; insertan lo hallado" autocomplete="off" spellcheck="false">
+        <button id="btn-reemplazar">Reemplazar</button>
+        <button id="btn-reemplazar-todo">Todas</button>
+      </div>
+      <div class="buscar-opciones">
+        <label><input id="aqui-re" type="checkbox"> Regex</label>
+        <label title="Distinguir mayúsculas y minúsculas"><input id="aqui-mayus" type="checkbox"> Aa</label>
+        <span id="aqui-estado" class="bb-estado" role="status"></span>
+      </div>
+    </div>
+    <div id="editor-wrap"><textarea id="editor"></textarea></div>
+  </section>
+
+  <div id="sep-2" class="separador" role="separator" aria-orientation="vertical" aria-label="Redimensionar panel derecho" tabindex="0"></div>
+  <button id="btn-plegar-der" class="btn-plegar" aria-expanded="true" aria-controls="panel-derecho" title="Ocultar panel derecho (Alt+2)" aria-label="Ocultar panel derecho (Alt+2)"><svg class="icono"><use id="icono-plegar-der" href="#i-der"/></svg></button>
+
+  <aside id="panel-derecho" aria-label="Panel de resultados">
+    <div id="barra-compilacion">
+      <button id="btn-compilar" class="primario" title="Compilar (Ctrl+Enter)"><svg class="icono"><use href="#i-play"/></svg>Compilar</button>
+      <button id="btn-compilar-solo" title="Compilar solo el capítulo abierto (Ctrl+Mayús+Enter)" disabled>Solo este capítulo</button>
+      <button id="btn-cancelar" class="peligro" hidden>Cancelar</button>
+      <span id="build-marcha" class="estado-build"></span>
+      <button id="btn-mas" class="solo-icono" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-mas" title="Más acciones" aria-label="Más acciones"><svg class="icono"><use href="#i-puntos"/></svg></button>
+    </div>
+    <div class="ptabs" role="tablist" aria-label="Paneles">
+      <button id="ptab-pdf" class="activa" role="tab" aria-selected="true" aria-controls="panel-pdf" data-panel="pdf"><svg class="icono"><use href="#i-fichero"/></svg>PDF</button>
+      <button id="ptab-build" role="tab" aria-selected="false" aria-controls="panel-build" data-panel="build"><svg class="icono"><use href="#i-lista"/></svg>Compilación<span id="ptab-build-n" class="insignia" hidden></span></button>
+    </div>
+
+    <div id="panel-pdf" class="panel-tab" role="tabpanel">
+      <div id="pdf-controles" class="pdf-barra pdf-controles">
+        <button id="btn-pdf-ant" class="solo-icono" title="Página anterior" aria-label="Página anterior"><svg class="icono"><use href="#i-arriba"/></svg></button>
+        <button id="btn-pdf-sig" class="solo-icono" title="Página siguiente" aria-label="Página siguiente"><svg class="icono"><use href="#i-abajo"/></svg></button>
+        <input id="pdf-pagina" type="text" inputmode="numeric" aria-label="Página" autocomplete="off"><span id="pdf-total"></span>
+        <button id="btn-pdf-menos" class="solo-icono" title="Reducir" aria-label="Reducir"><svg class="icono"><use href="#i-menos"/></svg></button>
+        <button id="btn-pdf-mas" class="solo-icono" title="Ampliar" aria-label="Ampliar"><svg class="icono"><use href="#i-mas"/></svg></button>
+        <select id="pdf-zoom" aria-label="Zoom"><option value="page-width">Ancho</option><option value="page-fit">Página</option><option value="1">100 %</option><option id="pdf-zoom-otro" value="otro" hidden></option></select>
+        <button id="btn-pdf-buscar" class="solo-icono" title="Buscar en el PDF" aria-label="Buscar en el PDF"><svg class="icono"><use href="#i-buscar"/></svg></button>
+        <button id="btn-ir-pdf" class="solo-icono" title="Muestra en el PDF la línea del cursor (Ctrl+J). Doble clic en el PDF: vuelve al código" aria-label="Ver en el PDF la línea del cursor"><svg class="icono"><use href="#i-mira"/></svg></button>
+        <span id="pdf-info" class="pdf-info" role="status"></span>
+      </div>
+      <div id="pdf-buscar" class="pdf-barra" role="search" hidden>
+        <input id="pdf-q" type="text" placeholder="Buscar en el PDF (Enter: siguiente)" aria-label="Buscar en el PDF" autocomplete="off" spellcheck="false">
+        <span id="pdf-hallado" class="pdf-info" role="status"></span>
+      </div>
+      <div id="visor" class="visor"><div id="visor-cont" tabindex="0" aria-label="PDF compilado"><div class="pdfViewer"></div></div></div>
+    </div>
+
+    <div id="panel-build" class="panel-tab" role="tabpanel" hidden>
+      <div class="build-barra"><span id="build-resumen" class="estado-build"></span></div>
+      <div id="lista-build"></div>
+      <p id="build-vacio" class="vacio">Aún no se ha compilado. Pulsa «Compilar» o «Comprobar refs».</p>
+    </div>
+  </aside>
+</main>
+
+<footer id="barra-estado" aria-label="Barra de estado">
+  <span id="estado-fichero" class="est-item" title="Fichero abierto">Sin fichero</span>
+  <span id="estado-pos" class="est-item" title="Línea y columna">Ln 1, Col 1</span>
+  <span id="estado-palabras" class="est-item" title="Palabras (sin comandos LaTeX)">0 palabras</span>
+  <span id="estado-meta" class="est-item est-meta" role="button" tabindex="0" title="Meta diaria de palabras (clic para cambiarla)">
+    <span id="estado-meta-txt">+0 hoy / meta 500</span>
+    <span id="meta-barra" class="meta-barra" role="progressbar" aria-label="Progreso de la meta diaria" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="meta-relleno"></span></span>
+  </span>
+  <span class="espaciador"></span>
+  <span id="estado-build" class="est-item" role="button" tabindex="0" title="Última compilación">Sin compilar</span>
+  <button id="btn-salir-concentracion" title="Salir del modo concentración (Alt+3)" hidden>Salir de concentración</button>
+</footer>
+
+<div id="menu-insertar" class="menu" role="menu" aria-label="Insertar" hidden>
+  <button id="btn-tabla" role="menuitem" tabindex="-1" title="Insertar tabla desde CSV/Excel"><svg class="icono"><use href="#i-tabla"/></svg>Tabla…</button>
+  <button id="btn-figura" role="menuitem" tabindex="-1" title="Insertar figura desde script"><svg class="icono"><use href="#i-grafica"/></svg>Figura…</button>
+  <button id="btn-png" role="menuitem" tabindex="-1" title="Importar un PNG a figuras/capNN/"><svg class="icono"><use href="#i-imagen"/></svg>PNG…</button>
+</div>
+
+<div id="menu-mas" class="menu" role="menu" aria-label="Más acciones" hidden>
+  <label class="opcion-build" title="Deja un recuadro del mismo tamaño en el lugar de cada imagen. Los pies, la numeración y las páginas no cambian"><input id="chk-sin-img" type="checkbox" role="menuitemcheckbox" tabindex="-1">Sin imágenes</label>
+  <button id="btn-refs" role="menuitem" tabindex="-1"><svg class="icono"><use href="#i-check"/></svg>Comprobar refs</button>
+  <button id="btn-limpiar" role="menuitem" tabindex="-1" title="Borra los ficheros auxiliares y compila de cero. Útil si un error no desaparece tras corregirlo"><svg class="icono"><use href="#i-refrescar"/></svg>Limpiar y recompilar</button>
+  <button id="btn-word" role="menuitem" tabindex="-1" title="Compila y descarga el documento en Word"><svg class="icono"><use href="#i-descargar"/></svg>Word</button>
+  <button id="btn-zip" role="menuitem" tabindex="-1" title="Descarga el proyecto (textos, figuras y bibliografía) en un ZIP"><svg class="icono"><use href="#i-descargar"/></svg>ZIP</button>
+  <button id="btn-sumatra" role="menuitem" tabindex="-1" title="Abrir el PDF en SumatraPDF"><svg class="icono"><use href="#i-fichero"/></svg>SumatraPDF</button>
+</div>
+
+<div id="inicio" hidden>
+  <div class="ini-caja">
+    <div class="ini-cab">
+      <h1>Proyectos</h1>
+      <button id="btn-ini-volver" hidden>Volver al proyecto</button>
+    </div>
+    <div id="ini-error" class="caja-bloqueo" role="alert" hidden></div>
+    <div class="ini-cols">
+      <section aria-labelledby="ini-h-rec">
+        <h2 id="ini-h-rec">Abrir</h2>
+        <div id="ini-recientes"></div>
+        <button id="btn-ini-abrir"><svg class="icono"><use href="#i-carpeta"/></svg>Abrir otra carpeta…</button>
+      </section>
+      <section aria-labelledby="ini-h-nuevo">
+        <h2 id="ini-h-nuevo">Crear</h2>
+        <form id="ini-form">
+          <label class="campo">Nombre del proyecto<input id="ini-nombre" type="text" autocomplete="off" spellcheck="false"></label>
+          <fieldset class="ini-plantillas"><legend>Plantilla</legend><div id="ini-plantillas"></div></fieldset>
+          <button id="btn-ini-plantilla" type="button"><svg class="icono"><use href="#i-mas"/></svg>Usar una carpeta mía como plantilla…</button>
+          <p id="ini-destino" class="ayuda"></p>
+          <button id="btn-ini-crear" type="submit" class="primario">Crear proyecto</button>
+        </form>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div id="modal-fondo" hidden>
+  <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-titulo">
+    <h3 id="modal-titulo"></h3>
+    <div id="modal-cuerpo"></div>
+    <div id="modal-error" class="caja-bloqueo" hidden></div>
+    <div id="modal-botones"></div>
+  </div>
+</div>
+
+<div id="paleta-fondo" hidden>
+  <div id="paleta" role="dialog" aria-modal="true" aria-label="Paleta de comandos">
+    <input id="paleta-input" type="text" placeholder="Escribe un comando o un fichero…" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="paleta-lista" aria-autocomplete="list">
+    <ul id="paleta-lista" role="listbox" aria-label="Resultados"></ul>
+    <div class="paleta-pie">↑↓ navegar · Enter ejecutar · Esc cerrar</div>
+  </div>
+</div>
+
+<script src="static/vendor/codemirror.min.js"></script>
+<script src="static/vendor/mode/stex/stex.min.js"></script>
+<script src="static/vendor/addon/hint/show-hint.min.js"></script>
+<script src="static/vendor/addon/search/searchcursor.min.js"></script>
+<script src="static/vendor/addon/edit/matchbrackets.min.js"></script>
+<script src="static/vendor/addon/edit/closebrackets.min.js"></script>
+<script src="static/vendor/addon/comment/comment.min.js"></script>
+<script src="static/vendor/addon/fold/foldcode.min.js"></script>
+<script src="static/vendor/addon/fold/foldgutter.min.js"></script>
+<script src="static/autocomplete.js"></script>
+<script src="static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,118 @@
+"""Pruebas de busqueda, TODOs y recuento de palabras del editor (pytest, solo stdlib)."""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import server  # noqa: E402
+
+
+@pytest.fixture
+def raiz(tmp_path, monkeypatch):
+    (tmp_path / "capitulos").mkdir()
+    (tmp_path / "apendices").mkdir()
+    (tmp_path / "frontmatter").mkdir()
+    (tmp_path / "build").mkdir()
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "capitulos" / "01_intro.tex").write_text(
+        "Primera linea con Mareas.\nSegunda sin nada\nOtra marea aqui, marea alta\n",
+        encoding="utf-8")
+    (tmp_path / "apendices" / "A.tex").write_text(
+        "Texto del apendice con marea.\n", encoding="utf-8")
+    (tmp_path / "build" / "x.tex").write_text("marea en build\n", encoding="utf-8")
+    (tmp_path / "tools" / "y.tex").write_text("marea en tools\n", encoding="utf-8")
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    return tmp_path
+
+
+def q(texto, re_="0", mayus="0"):
+    return {"q": [texto], "re": [re_], "mayus": [mayus]}
+
+
+def test_busqueda_literal_ignora_mayusculas_y_excluidos(raiz):
+    r = server.api_search(q("marea"))
+    assert {x["fichero"] for x in r} == {"capitulos/01_intro.tex", "apendices/A.tex"}
+    cap = [x for x in r if x["fichero"] == "capitulos/01_intro.tex"]
+    assert [(x["linea"], x["col"]) for x in cap] == [(1, 19), (3, 6), (3, 18)]
+    assert all(x["len"] == 5 for x in r)
+
+
+def test_busqueda_literal_distingue_mayusculas(raiz):
+    r = server.api_search(q("Mareas", mayus="1"))
+    assert len(r) == 1 and r[0]["linea"] == 1
+    assert server.api_search(q("MAREAS", mayus="1")) == []
+
+
+def test_busqueda_literal_escapa_regex(raiz):
+    (raiz / "capitulos" / "02.tex").write_text("a.b y a+b\n", encoding="utf-8")
+    assert len(server.api_search(q("a.b"))) == 1
+
+
+def test_busqueda_regex(raiz):
+    r = server.api_search(q(r"mar\w+ (alta|aqui)", re_="1"))
+    assert [x["linea"] for x in r] == [3, 3]
+
+
+def test_busqueda_regex_invalida_da_400(raiz):
+    with pytest.raises(server.ApiError) as e:
+        server.api_search(q("(sin cerrar", re_="1"))
+    assert e.value.code == 400 and "no valida" in e.value.msg
+
+
+def test_busqueda_vacia_da_400(raiz):
+    with pytest.raises(server.ApiError) as e:
+        server.api_search(q(""))
+    assert e.value.code == 400
+
+
+def test_busqueda_limite_y_recorte(raiz):
+    (raiz / "capitulos" / "03.tex").write_text(("x" * 300 + "\n") * 600, encoding="utf-8")
+    r = server.api_search(q("x"))
+    assert len(r) == 500
+    assert all(len(x["texto"]) <= 200 for x in r)
+
+
+def test_todos_con_opciones_y_llaves_anidadas():
+    t = (r"Texto \todo{simple}" "\n"
+         r"\todo[inline]{con {llaves \textbf{anidadas}} dentro}" "\n"
+         r"\todo[color=red, caption={a]b}]{opciones raras}" "\n"
+         r"\TODO{en mayusculas}" "\n"
+         "\\todo{varias\nlineas}\n")
+    r = server.extraer_todos(t, "c.tex")
+    assert [x["linea"] for x in r] == [1, 2, 3, 4, 5]
+    assert r[0]["texto"] == "simple" and r[0]["inline"] is False
+    assert r[1]["inline"] is True and "{llaves \\textbf{anidadas}}" in r[1]["texto"]
+    assert r[2]["texto"] == "opciones raras"
+    assert r[4]["texto"] == "varias lineas"
+    assert all(x["fichero"] == "c.tex" for x in r)
+
+
+def test_todos_comentarios_y_comentado():
+    t = ("% TODO revisar esto\n"
+         "texto % FIXME: arreglar\n"
+         "% \\todo{comentado, no cuenta}\n"
+         "% TODOS no es marca\n"
+         "100\\% TODO no es comentario\n"
+         r"\newcommand{\TODO}[1]{\todo[inline]{#1}}" "\n")
+    r = server.extraer_todos(t, "c.tex")
+    assert [(x["linea"], x["texto"], x["inline"]) for x in r] == [
+        (1, "revisar esto", False), (2, "FIXME: arreglar", False)]
+
+
+def test_api_todos_recorre_y_excluye(raiz):
+    (raiz / "capitulos" / "01_intro.tex").write_text("\\todo{x}\n% TODO y\n", encoding="utf-8")
+    (raiz / "build" / "z.tex").write_text("\\todo{no}\n", encoding="utf-8")
+    r = server.api_todos()
+    assert [(x["fichero"], x["linea"], x["texto"]) for x in r] == [
+        ("capitulos/01_intro.tex", 1, "x"), ("capitulos/01_intro.tex", 2, "y")]
+
+
+def test_wordcount_solo_capitulos_apendices_frontmatter(raiz):
+    (raiz / "frontmatter" / "f.tex").write_text("uno dos \\todo{no cuenta}\n", encoding="utf-8")
+    (raiz / "capitulos" / "01_intro.tex").write_text(
+        "\\section{Hola} tres cuatro % comentario ignorado\n", encoding="utf-8")
+    (raiz / "apendices" / "A.tex").write_text("cinco\n", encoding="utf-8")
+    (raiz / "otro.tex").write_text("no cuenta mas palabras\n", encoding="utf-8")
+    r = server.api_wordcount()
+    assert r == {"palabras": 6, "ficheros": 3}
