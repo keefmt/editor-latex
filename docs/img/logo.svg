@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Logo del editor">
+  <style>.t{fill:#14232b}.a{fill:#0b6380}@media (prefers-color-scheme:dark){.t{fill:#e3ebee}.a{fill:#6cc5de}}</style>
+  <path class="t" fill-rule="evenodd" d="M12 11H25V53H3V20ZM8 25V29H20V25ZM12 33V37H20V33ZM8 41V45H17V41Z"/>
+  <path class="t" fill-rule="evenodd" d="M39 11H52L61 20V53H39ZM44 25V29H56V25ZM44 33V37H56V33ZM44 41V45H56V41Z"/>
+  <path class="a" d="M28 5H36V59H28Z"/>
+</svg>

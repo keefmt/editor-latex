@@ -15,6 +15,7 @@
   document.documentElement.setAttribute('data-tema', t);
 })();
 </script>
+<link rel="icon" type="image/svg+xml" href="static/favicon.svg">
 <link rel="stylesheet" href="static/vendor/codemirror.min.css">
 <link rel="stylesheet" href="static/vendor/addon/hint/show-hint.min.css">
 <link rel="stylesheet" href="static/vendor/addon/fold/foldgutter.min.css">
@@ -25,6 +26,7 @@
 <!-- Sprite de iconos: 16 px, trazo 1.5, currentColor -->
 <svg hidden xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <defs>
+    <symbol id="i-logo" viewBox="0 0 64 64"><g fill="var(--texto)" fill-rule="evenodd"><path d="M12 11H25V53H3V20ZM8 25V29H20V25ZM12 33V37H20V33ZM8 41V45H17V41Z"/><path d="M39 11H52L61 20V53H39ZM44 25V29H56V25ZM44 33V37H56V33ZM44 41V45H56V41Z"/></g><path fill="var(--acento)" d="M28 5H36V59H28Z"/></symbol>
     <symbol id="i-play" viewBox="0 0 16 16"><path d="M4.5 3l8 5-8 5z"/></symbol>
     <symbol id="i-guardar" viewBox="0 0 16 16"><path d="M3 2.5h8.5l2 2V13a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5z"/><path d="M5 2.5V6h5V2.5"/><path d="M5 13.5v-4h6v4"/></symbol>
     <symbol id="i-tabla" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1"/><path d="M2 6.5h12M2 9.8h12M6 3v10"/></symbol>
@@ -62,6 +64,7 @@
 </svg>
 
 <header id="cabecera">
+  <svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg>
   <button id="btn-proyectos" class="titulo" title="Cambiar de proyecto o crear uno nuevo"><svg class="icono"><use href="#i-carpeta"/></svg><span id="nombre-proyecto">Proyectos</span><svg class="icono"><use href="#i-abajo"/></svg></button>
   <span id="nombre-fichero" class="nombre-fichero" hidden></span>
   <span id="indicador" class="indicador">&nbsp;</span>
@@ -268,7 +271,7 @@
 <div id="inicio" hidden>
   <div class="ini-caja">
     <div class="ini-cab">
-      <h1>Proyectos</h1>
+      <h1><svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg>Proyectos</h1>
       <button id="btn-ini-volver" hidden>Volver al proyecto</button>
     </div>
     <div id="ini-error" class="caja-bloqueo" role="alert" hidden></div>

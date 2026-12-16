@@ -134,6 +134,8 @@ a { color: var(--acento); }
   #cabecera #btn-zip span { display: none; }
 }
 #cabecera button:hover:not(:disabled) { background: var(--superficie); color: var(--texto); }
+.logo { width: 24px; height: 24px; flex: none; }
+#cabecera > .logo { margin-right: var(--s3); }
 .titulo { font-size: var(--fs-4); font-weight: 650; letter-spacing: -.01em; margin-right: var(--s3); white-space: nowrap; }
 .nombre-fichero { font-family: var(--font-mono); font-size: var(--fs-2); color: var(--texto-2); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .indicador { flex: none; font-size: var(--fs-1); color: var(--aviso); min-width: 90px; margin-left: var(--s2); }
@@ -151,7 +153,8 @@ a { color: var(--acento); }
 #inicio[hidden] { display: none; }
 .ini-caja { width: min(920px, 100%); margin: auto; padding: var(--s6) var(--s5); }
 .ini-cab { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--s4); }
-.ini-cab h1 { font-size: 26px; font-weight: 650; letter-spacing: -.02em; margin: 0; }
+.ini-cab .logo { width: 40px; height: 40px; }
+.ini-cab h1 { display: flex; align-items: center; gap: var(--s3); font-size: 26px; font-weight: 650; letter-spacing: -.02em; margin: 0; }
 .ini-cab button { background: transparent; color: var(--texto-2); }
 .ini-cols { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); align-items: start; }
 .ini-cols section { background: var(--superficie); border: 1px solid var(--borde-suave); border-radius: var(--r2); padding: var(--s5); min-width: 0; }

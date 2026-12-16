@@ -23,7 +23,7 @@ Las herramientas se ejecutan como procesos aparte. Si se cierra el servidor dura
 |---|---|
 | `instalar.cmd`, `instalar.ps1` | Instalador guiado. `instalar.ps1` debe conservar la codificación UTF-8 con BOM |
 | `abrir.cmd` | Arranque con doble clic |
-| `docs\img\` | Capturas de la documentación |
+| `docs\img\` | Capturas de la documentación y `logo.svg` |
 | `tools\editor.py` | Arranque |
 | `tools\build.py` | Compilación y lectura de errores |
 | `tools\check_refs.py` | Citas, etiquetas y siglas inexistentes |
@@ -40,7 +40,7 @@ Las herramientas se ejecutan como procesos aparte. Si se cierra el servidor dura
 | `tools\editor\chat.py` | Chat: lanza el programa oficial `claude` con la sesión de cada usuario |
 | `tools\editor\asistente\CLAUDE.md` | Instrucciones del chat, que `chat.py` envía en cada mensaje |
 | `tools\editor\plantillas\basico\` | Plantilla «Documento básico» |
-| `tools\editor\static\` | Interfaz: `index.html`, `app.css`, `app.js`, `autocomplete.js` y `visor.mjs` |
+| `tools\editor\static\` | Interfaz: `index.html`, `app.css`, `app.js`, `autocomplete.js`, `visor.mjs` y `favicon.svg` |
 | `tools\editor\static\vendor\` | CodeMirror y PDF.js |
 
 La aplicación crea estos ficheros, que git ignora:

@@ -1,3 +1,5 @@
+<img src="docs/img/logo.svg" alt="" width="72">
+
 # Editor LaTeX local
 
 Aplicación para escribir documentos LaTeX en tu propio equipo, con el estilo de Overleaf: los ficheros a la izquierda, el editor en el centro y el PDF a la derecha. Una vez instalada, funciona sin conexión y los documentos no salen del ordenador, salvo lo que envíes a Claude si usas el chat, que es opcional.
