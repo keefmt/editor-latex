@@ -22,6 +22,16 @@ def leer(fich):
     raise Fallo(f"No se puede leer {fich.name}: codificación desconocida.")
 
 
+def leer_si_importa(fich, marca):
+    """leer(), o None si no se puede leer pero tampoco contiene la marca: ese fichero no iba a cambiar."""
+    try:
+        return leer(fich)
+    except Fallo:
+        if marca.lower().encode("utf-8") in fich.read_bytes().replace(b"\0", b"").lower():
+            raise
+        return None
+
+
 def nombre_de(titulo):
     t = re.sub(r"\\[A-Za-z]+\*?", " ", titulo)
     t = unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower()
@@ -137,7 +147,10 @@ def renombrar(raiz, rel, nuevo, ficheros, escribir):
 
     cambios = []
     for r, fich in ficheros:
-        texto, cod = leer(fich)
+        leido = leer_si_importa(fich, viejo.rpartition("/")[2])
+        if not leido:
+            continue
+        texto, cod = leido
         t = RE_INCLUYE.sub(orden, texto)
         if t != texto:
             cambios.append((r, fich, fich.read_bytes(), t.encode(cod)))

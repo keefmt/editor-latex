@@ -1,7 +1,7 @@
 """Cambiar el motor del documento (LuaLaTeX o pdfLaTeX) y adaptar su preambulo."""
 import re
 
-from capitulos import Fallo, leer
+from capitulos import Fallo, leer_si_importa
 
 NOMBRES = {"lualatex": "LuaLaTeX", "pdflatex": "pdfLaTeX"}
 # Misma regla que motor() de tools/build.py
@@ -24,6 +24,8 @@ def en_condicional(texto, pos):
 
 def con_motor(texto, motor):
     """El texto con '% !TEX program = motor' al principio. LuaLaTeX es el motor sin esa linea."""
+    if texto.startswith("\ufeff"):   # el BOM va siempre lo primero
+        return "\ufeff" + con_motor(texto[1:], motor)
     linea = f"% !TEX program = {motor}"
     m = RE_MOTOR.search(texto[:2000])
     if m:
@@ -51,7 +53,8 @@ def cambiar(raiz, principal, motor, ficheros, escribir):
     """Elige el motor y, para pdfLaTeX, adapta las fuentes. -> [(ruta, bytes antes, bytes despues)]."""
     if motor not in NOMBRES:
         raise Fallo("El motor tiene que ser lualatex o pdflatex.")
-    leidos = [(r, f, f.read_bytes(), *leer(f)) for r, f in ficheros]
+    leidos = [(r, f, f.read_bytes(), *leido) for r, f in ficheros
+              if (leido := leer_si_importa(f, "fontspec" if r != principal else ""))]
     if motor == "pdflatex":
         for r, _, _, texto, _ in leidos:
             for m in RE_SOLO_UNICODE.finditer(texto):

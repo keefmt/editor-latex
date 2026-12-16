@@ -196,5 +196,5 @@ def test_trabajo_mata_a_los_descendientes():
     t.cerrar()
     p.wait(5)
     time.sleep(0.3)
-    assert pid not in subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+    assert pid not in subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, encoding="oem").stdout
     p.stdout.close()

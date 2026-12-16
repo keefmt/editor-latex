@@ -218,7 +218,7 @@ def _error(texto, censor):
     bajo = texto.lower()
     if "limit" in bajo and ("hit" in bajo or "reach" in bajo or "usage" in bajo):
         return "Has agotado el límite de uso de tu plan. Espera a que se renueve."
-    if any(x in bajo for x in ("log in", "login", "authenticat", "oauth", "401")):
+    if any(x in bajo for x in ("log in", "login", "authenticat", "oauth")) or re.search(r"\b401\b", bajo):
         return "La sesión de Claude ha caducado. Vuelve a iniciar sesión."
     limpio = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "[correo]", censor._tapar(texto))
     limpio = re.sub(r"sk-ant-[\w-]+", "[clave]", limpio)
@@ -285,7 +285,7 @@ def conversar(prompt, sistema):
             p.stdin.close()
         except OSError:
             pass          # el proceso ya ha muerto: el motivo sale abajo
-        fin, verificado = None, False
+        fin, verificado, a_trozos = None, False, False
         for linea in p.stdout:
             try:
                 e = json.loads(linea)
@@ -302,6 +302,8 @@ def conversar(prompt, sistema):
                     break
                 verificado = True
             elif not verificado:
+                if tipo == "result" and e.get("is_error"):   # no ha llegado a empezar: se dice por que
+                    fin = e
                 continue
             elif tipo == "rate_limit_event" and (e.get("rate_limit_info") or {}).get("isUsingOverage"):
                 c.matar("Has agotado el límite de tu plan. El chat se ha detenido para no gastar créditos de pago.")
@@ -309,6 +311,7 @@ def conversar(prompt, sistema):
             elif tipo == "stream_event":
                 d = (e.get("event") or {}).get("delta") or {}
                 if d.get("type") == "text_delta" and isinstance(d.get("text"), str):
+                    a_trozos = True
                     v = censor.pasar(d["text"])
                     if v:
                         yield {"t": "texto", "v": v}
@@ -321,7 +324,8 @@ def conversar(prompt, sistema):
         elif fin.get("is_error"):
             yield {"t": "error", "v": _error(str(fin.get("result") or ""), censor)}
         else:
-            v = censor.fin()
+            v = "" if a_trozos else censor.pasar(str(fin.get("result") or ""))   # toda la respuesta al final
+            v += censor.fin()
             if v:
                 yield {"t": "texto", "v": v}
             yield {"t": "fin"}

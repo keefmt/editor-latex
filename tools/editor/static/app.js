@@ -145,8 +145,11 @@
     if (!salida) return;
     salida.click();
   }, true);
+  // Si ya hay uno abierto, el nuevo espera a que se cierre: no puede tapar un conflicto ni lo que se esté escribiendo
+  const enEspera = [];
   function dialogo(titulo, cuerpo, botones, ancho) {
-    if ($('modal-fondo').hidden) focoPrevio = document.activeElement;
+    if (!$('modal-fondo').hidden) return new Promise((ok) => { enEspera.push(() => ok(dialogo(titulo, cuerpo, botones, ancho))); });
+    focoPrevio = document.activeElement;
     return new Promise((resolve) => {
       $('modal-titulo').textContent = titulo;
       const cb = $('modal-cuerpo'); cb.textContent = '';
@@ -158,6 +161,8 @@
         $('modal-fondo').hidden = true;
         if (focoPrevio && focoPrevio.isConnected) focoPrevio.focus();
         resolve(v);
+        // después de lo que haga quien abrió este, que puede abrir otro a continuación
+        setTimeout(() => { if (enEspera.length && $('modal-fondo').hidden) enEspera.shift()(); }, 0);
       };
       $('modal').classList.toggle('ancho', !!ancho);
       for (const b of botones) {
@@ -398,8 +403,9 @@
     const ch = extra && extra.col ? Math.max(0, Math.min(cm.getLine(l).length, extra.col - 1)) : 0;
     cm.setCursor({ line: l, ch });
     cm.scrollIntoView({ line: l, ch }, 120);
-    cm.addLineClass(l, 'background', 'cm-linea-resaltada');
-    setTimeout(() => cm.removeLineClass(l, 'background', 'cm-linea-resaltada'), 2000);
+    const doc = cm.getDoc(), h = doc.getLineHandle(l);   // en 2 s puede haber otro fichero a la vista
+    doc.addLineClass(h, 'background', 'cm-linea-resaltada');
+    setTimeout(() => doc.removeLineClass(h, 'background', 'cm-linea-resaltada'), 2000);
     if (extra && extra.len) {
       const marca = cm.markText({ line: l, ch }, { line: l, ch: Math.min(cm.getLine(l).length, ch + extra.len) },
         { className: 'cm-busqueda-resaltado' });
@@ -642,7 +648,7 @@
       mostrarDoc(e.doc);
       if (!borrado && r.data.hash !== e.hash) {
         cargarTexto(r.data.text, r.data.hash, true);
-        mensaje(path + ' había cambiado en disco y se ha actualizado.');
+        mensaje(path + ' había cambiado en disco y se ha actualizado. Ctrl+Z vuelve al texto anterior.');
       } else textoCargado(e.hash);
       if (linea) saltarALinea(linea, extra);
       else if (nuevo && e.pos) { cm.setCursor({ line: e.pos.l, ch: e.pos.c }); cm.scrollTo(null, e.pos.top); }
@@ -657,10 +663,13 @@
   async function guardar(auto) {
     while (state.savingP) await state.savingP;
     if (!state.path || state.noUtf8) return true;
-    if (!state.dirty) { if (!auto) mensaje('No hay cambios que guardar'); return true; }
+    if (!state.dirty && (auto || state.borrado !== state.path)) { if (!auto) mensaje('No hay cambios que guardar'); return true; }
     const p = guardarInterno({ auto: !!auto });
     state.savingP = p;
-    try { return await p; } finally { state.savingP = null; }
+    try { return await p; } finally {
+      state.savingP = null;
+      if (state.dirty && !state.fallo) programarAutoguardado();   // lo escrito mientras se guardaba
+    }
   }
 
   // Solo la llaman guardar() y resolverConflicto(): nunca debe esperar a state.savingP
@@ -684,6 +693,7 @@
       return false;
     }
     state.hash = r.data.hash;
+    state.borrado = null;
     fallo(null);
     $('aviso-disco').hidden = true;
     if (cm.isClean(gen)) { marcarSucio(false); borrarBorrador(path); }
@@ -755,8 +765,9 @@
     const path = state.path;
     const r = await api('GET', '/api/filestat?path=' + encodeURIComponent(path), undefined, T_FICHERO);
     if (path !== state.path || ocupado()) return;
+    state.borrado = r.status === 404 ? path : null;   // así Ctrl+S ofrece volver a crearlo aunque no haya cambios
     if (r.status === 404) {
-      $('aviso-disco-texto').textContent = 'El fichero ya no existe en disco: se ha borrado o renombrado fuera del editor.';
+      $('aviso-disco-texto').textContent = 'El fichero ya no existe en disco: se ha borrado o renombrado fuera del editor. Ctrl+S lo vuelve a crear con este texto.';
       $('btn-recargar-disco').hidden = true;
       $('aviso-disco').hidden = false;
       return;
@@ -771,16 +782,17 @@
   }, 5000);
 
   $('btn-recargar-disco').addEventListener('click', async () => {
+    const path = state.path;
     while (state.savingP) await state.savingP;
-    if (!state.conflictOpen) recargarDelDisco();
+    if (!state.conflictOpen && !state.abriendo && path === state.path) recargarDelDisco();
   });
 
   $('btn-convertir').addEventListener('click', async () => {
     const path = state.path;
     const r = await api('POST', '/api/file', { path, text: cm.getValue(), base_hash: state.hash, convertir: true }, T_FICHERO);
     if (!r.ok) { mensaje(r.data.conflict ? 'El fichero cambió en disco; vuelve a abrirlo.' : 'No se pudo convertir: ' + errTxt(r), true); return; }
-    state.hash = r.data.hash; state.noUtf8 = false;
-    actualizarBloqueo();
+    if (path === state.path) { state.hash = r.data.hash; state.noUtf8 = false; actualizarBloqueo(); }
+    else if (abiertos.has(path)) Object.assign(abiertos.get(path), { hash: r.data.hash, noUtf8: false });   // ya se está en otro
     mensaje('Convertido a UTF-8. El original está en tools\\editor\\.respaldos.');
   });
 
@@ -1110,7 +1122,9 @@
   }
 
   async function compilar(solo, limpiar) {
-    if (!(await guardarSiSucio())) { mensaje('No se compila: el fichero no está guardado.', true); return false; }
+    if ($('btn-compilar').disabled) return false;   // Ctrl+Enter con una compilación ya en marcha
+    ocupadoBuild(true);
+    if (!(await guardarSiSucio())) { ocupadoBuild(false); mensaje('No se compila: el fichero no está guardado.', true); return false; }
     ocupadoBuild(true, true);
     estadoBuild(limpiar ? 'Compilando de cero…' : 'Compilando…', 'activo');
     const only = solo ? state.path.replace(/\.tex$/, '') : null;
@@ -1123,19 +1137,21 @@
     state.lastBuild = d;
     marcarBuild();
     const sueltas = contar(d.citas_indefinidas) + contar(d.refs_indefinidas);
+    const faltan = (d.avisos || []).filter((a) => /: el PDF sale sin ese texto\.$/.test(a)).length;   // \\include de un fichero que no está
     const seg = (d.segundos || 0).toFixed(1) + ' s';
     if (d.ok) {
       const desb = contar(d.overfull);   // «overfull» de LaTeX: líneas que se salen del margen
       estadoBuild(d.paginas + ' pág · ' + seg + ' · ' + desb + (desb === 1 ? ' línea desbordada' : ' líneas desbordadas')
         + (sueltas ? ' · ' + sueltas + (sueltas === 1 ? ' cita o referencia sin resolver' : ' citas o referencias sin resolver') : '')
-        + (d.solo ? ' (solo capítulo)' : '') + (d.pdf && d.pdf.sin_imagenes ? ' (sin imágenes)' : ''), sueltas ? 'aviso' : 'ok', true);
+        + (faltan ? ' · ' + faltan + (faltan === 1 ? ' fichero que falta' : ' ficheros que faltan') : '')
+        + (d.solo ? ' (solo capítulo)' : '') + (d.pdf && d.pdf.sin_imagenes ? ' (sin imágenes)' : ''), sueltas || faltan ? 'aviso' : 'ok', true);
       recargarPdf(d.pdf);   // si falla no se recarga: se sigue viendo el anterior, en la misma página
     } else {
       const n = contar(d.errores);
       estadoBuild(n + (n === 1 ? ' error' : ' errores') + ' · ' + seg, 'error', true);
     }
     pintarLista();
-    if (d.ok && !sueltas) mostrarPanel('pdf');
+    if (d.ok && !sueltas && !faltan) mostrarPanel('pdf');
     else { abrirPanel('panel', true); mostrarPanel('build'); }   // con errores no se sale de la concentración
     return !!d.ok;
   }
@@ -1536,22 +1552,28 @@
     $('btn-motor').title = t; $('btn-motor').setAttribute('aria-label', t);
   }
   // Cambia de motor, adapta el preámbulo y compila de cero. Si no compila, todo vuelve a como estaba
+  // El editor se bloquea mientras el servidor reescribe el preámbulo: lo tecleado entonces se perdería al recargarlo
+  async function pedirMotor(cuerpo) {
+    if (state.abriendo || !(await guardarSiSucio())) return null;
+    state.abriendo = true; actualizarBloqueo(); ocupadoBuild(true);
+    try {
+      const r = await api('POST', '/api/motor', cuerpo);
+      if (r.ok) await trasEstructura(r.data.cambiados);
+      return r;
+    } finally { state.abriendo = false; actualizarBloqueo(); ocupadoBuild(false); }
+  }
   async function cambiarMotor() {
-    if (!(await guardarSiSucio())) return;
     const antes = await motorDelProyecto(), nuevo = otroMotor(antes);
-    ocupadoBuild(true);
-    const r = await api('POST', '/api/motor', { motor: nuevo.toLowerCase() });
-    ocupadoBuild(false);
+    const r = await pedirMotor({ motor: nuevo.toLowerCase() });
+    if (!r) return;
     if (!r.ok) { await dialogo('Sigue en ' + antes, el('p', { text: errTxt(r) }), [{ texto: 'Cerrar', valor: 'si', cls: 'primario' }]); return; }
-    await trasEstructura(r.data.cambiados);
     await pintarMotor();
     const previo = state.lastBuild;
     if (await compilar(false, true)) { mensaje('Ahora se compila con ' + nuevo); return; }
     const fallo = state.lastBuild;
     if (fallo === previo || fallo.ok) return;   // cancelada o sin resultado: el motor elegido se queda
-    const d = await api('POST', '/api/motor', { deshacer: true });
-    if (!d.ok || !d.data.cambiados.length) { mensaje('No compila con ' + nuevo + '. Pulsa el botón para volver a ' + antes, true); return; }
-    await trasEstructura(d.data.cambiados);
+    const d = await pedirMotor({ deshacer: true });
+    if (!d || !d.ok || !d.data.cambiados.length) { mensaje('No compila con ' + nuevo + '. Pulsa el botón para volver a ' + antes, true); return; }
     await pintarMotor();
     const bien = await compilar(false, true);
     const e = (fallo.errores || [])[0];
@@ -2088,6 +2110,7 @@
   }
   function pintarTodos() {
     const lista = state.todos || [], cont = $('lista-todos');
+    const plegados = new Set([...cont.querySelectorAll('details:not([open])')].map((d) => d.dataset.fichero));
     cont.textContent = '';
     $('todos-contador').textContent = lista.length
       ? lista.length + (lista.length === 1 ? ' pendiente' : ' pendientes') : 'Sin pendientes';
@@ -2095,7 +2118,7 @@
     ins.hidden = !lista.length;
     ins.textContent = lista.length > 99 ? '99+' : String(lista.length);
     for (const [fichero, items] of grupoPorFichero(lista)) {
-      const det = el('details', { class: 'nav-grupo', open: true },
+      const det = el('details', { class: 'nav-grupo', open: !plegados.has(fichero), 'data-fichero': fichero },
         el('summary', { text: fichero + ' (' + items.length + ')' }));
       for (const it of items) {
         det.append(filaNav('', () => { openFile(it.fichero, it.linea); },
@@ -2575,7 +2598,7 @@
   const p2 = (n) => String(n).padStart(2, '0');
   function hoyISO() { const d = new Date(); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); }
   const signado = (n) => (n >= 0 ? '+' : '') + n;
-  const claveDia = () => 'editor_wc_dia' + (state.tesis ? '' : ':' + state.raiz);
+  const claveDia = () => 'editor_wc_dia:' + state.raiz;
   function leerMeta() { const v = parseInt(lsGet('editor_meta'), 10); return v > 0 ? v : 500; }
   async function refrescarMeta() {
     const r = await api('GET', '/api/wordcount');
@@ -2946,6 +2969,7 @@
     if (PROYECTO && !(await guardarSiSucio())) return { ok: false, data: { error: 'Hay cambios sin guardar en el proyecto abierto. Resuélvelos antes de cambiar.' } };
     if (PROYECTO) { guardarPosPdf(); guardarSesion(); }
     INI.ocupado = true; $('btn-ini-crear').disabled = true;
+    dejarChat();   // antes de cambiar: después el servidor ya no atiende a este proyecto
     const r = await api('POST', url, cuerpo);
     if (r.ok) { location.reload(); return r; }
     INI.ocupado = false; $('btn-ini-crear').disabled = false;
@@ -3129,13 +3153,17 @@
         }
         if (!fin && !error) error = 'La respuesta se ha cortado.';
       }
-    } catch (e) { error = 'Sin conexión con el servidor.'; }
+    } catch (e) { error = 'Sin conexión con el servidor.'; dejarChat(); }   // al recargar, el corte llega antes que pagehide
     CHAT.corte = null;
     chatOcupado(false);
     if (texto) CHAT.turnos.push({ de: 'usuario', texto: mensaje }, { de: 'claude', texto });
     else { nodo.parentNode.remove(); if (!$('chat-texto').value) $('chat-texto').value = mensaje; }   // sin respuesta: no se pierde la pregunta
     if (sinSesion) { cargarChat(); return; }
     if (error) chatAviso(error);
+  }
+  // Al recargar o cambiar de proyecto a media respuesta, Claude no sigue ocupado en algo que nadie va a leer
+  function dejarChat() {
+    if (CHAT.corte) fetch('/api/chat_cancelar', { method: 'POST', keepalive: true, headers: { ...cabeceras(), 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
   }
   function iniciarChat() {
     $('chat-form').addEventListener('submit', (e) => { e.preventDefault(); enviarChat(); });
@@ -3171,7 +3199,13 @@
   (async function init() {
     if (!TOKEN) { mensaje('Falta el token: abre la URL impresa por el servidor.', true); return; }
     const ini = await api('GET', '/api/inicio');
-    if (!ini.ok) { mensaje(errTxt(ini), true); return; }
+    if (!ini.ok) {
+      await dialogo('No se puede abrir el editor', el('p', { text: ini.status === 403
+        ? 'El servidor se ha reiniciado y esta dirección ya no sirve. Abre la dirección nueva que muestra la consola.' : errTxt(ini) }),
+      [{ texto: 'Volver a intentarlo', valor: true, cls: 'primario' }]);
+      location.reload();
+      return;
+    }
     if (!ini.data.actual) { mostrarInicio(ini.data); return; }
     PROYECTO = ini.data.actual.id;
     iniciarVisor();

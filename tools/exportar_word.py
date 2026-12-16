@@ -131,7 +131,9 @@ def opcion(t, i):
 
 def sin_comentarios(t):
     """Quita los comentarios como TeX: se llevan el salto de linea, salvo ante una linea en blanco."""
-    return re.sub(r"(?<!\\)((?:\\\\)*)%[^\n]*(?:\n[ \t]*(?=\S))?", r"\1", t)
+    # Dentro de una direccion el % es un caracter mas: \url{https://a.com/x%20y}
+    return re.sub(r"(\\(?:url|nolinkurl|path|href)\s*\{[^{}\n]*\})|(?<!\\)((?:\\\\)*)%[^\n]*(?:\n[ \t]*(?=\S))?",
+                  lambda m: m.group(1) or m.group(2), t)
 
 
 def leer(rel):

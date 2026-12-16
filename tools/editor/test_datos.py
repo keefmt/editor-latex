@@ -125,7 +125,7 @@ def test_compilar_capitulo_no_toca_main(raiz, monkeypatch):
 def test_entrada_tex():
     assert build.entrada_tex() == "main.tex"
     assert build.entrada_tex("capitulos/02_x") == "\\includeonly{capitulos/02_x}\\input{main.tex}"
-    for malo in ("a}b", "../x", "a b", "a\\b"):
+    for malo in ("a}b", "../x", "a\\b"):
         with pytest.raises(ValueError):
             build.entrada_tex(malo)
 

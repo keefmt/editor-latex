@@ -283,12 +283,15 @@
     // show-hint refiltra de forma diferida (rAF): antes de elegir se fuerza una
     // actualización síncrona para no insertar la entrada de la lista vieja.
     // Si tras recalcular no quedan resultados, se cierra y se ejecuta el comportamiento normal.
-    function pickActual(cm, handle, sinResultados) {
+    function pickActual(cm, handle, sinResultados, bajar) {
       const c = cm.state.completionActive;
       if (c) {
         if (c.debounce) { (window.cancelAnimationFrame || clearTimeout)(c.debounce); c.debounce = 0; }
         c.update();
         const w = cm.state.completionActive && cm.state.completionActive.widget;
+        // \\midrule ya escrita del todo: Enter no tiene nada que completar y baja de línea
+        const ya = w && w.data.from && cm.getRange(w.data.from, w.data.to || cm.getCursor());
+        if (w && bajar && ya[0] === '\\' && w.data.list[w.selectedHint].text === ya) { cm.closeHint(); return sinResultados(cm); }
         if (w) { w.pick(); return undefined; }
         cm.closeHint();
         return sinResultados(cm);
@@ -302,7 +305,7 @@
       closeCharacters: CERRAR,
       extraKeys: {
         Tab: (ed, handle) => pickActual(ed, handle, () => CodeMirror.Pass),
-        Enter: (ed, handle) => pickActual(ed, handle, (e) => { e.execCommand('newlineAndIndent'); }),
+        Enter: (ed, handle) => pickActual(ed, handle, (e) => { e.execCommand('newlineAndIndent'); }, true),
       },
     };
     const abrir = () => cm.showHint(opciones);

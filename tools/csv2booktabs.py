@@ -10,6 +10,7 @@ la derecha (o con columnas S de siunitx con --siunitx). El caption es
 """
 import argparse
 import csv
+import io
 import re
 import sys
 from pathlib import Path
@@ -21,7 +22,7 @@ NUM = re.compile(r"^[+-]?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d+)?$")
 
 
 def esc(s):
-    return "".join(SPECIAL.get(c, c) for c in s)
+    return "".join(SPECIAL.get(c, c) for c in " ".join(s.split()))
 
 
 def read_csv(path, delim):
@@ -32,10 +33,11 @@ def read_csv(path, delim):
         raw = raw.decode("cp1252", errors="replace")
     if delim is None:
         try:
-            delim = csv.Sniffer().sniff(raw[:4096], delimiters=",;\t|").delimiter
+            # sin lo entrecomillado: un salto de linea o una coma dentro de una celda despistan
+            delim = csv.Sniffer().sniff(re.sub(r'"[^"]*"', "x", raw)[:4096], delimiters=",;\t|").delimiter
         except csv.Error:
             delim = ","
-    return [r for r in csv.reader(raw.splitlines(), delimiter=delim)]
+    return [r for r in csv.reader(io.StringIO(raw, newline=""), delimiter=delim)]
 
 
 def read_xlsx(path, sheet):

@@ -24,7 +24,7 @@ PRINCIPAL = os.environ.get("EDITOR_PRINCIPAL") or "main.tex"
 
 RE_INCLUDE = re.compile(r"\\(?:input|include|subfile)\s*\{([^}]+)\}")
 RE_CITE = re.compile(
-    r"\\[A-Za-z]*[cC]ite[A-Za-z]*\*?(?:\s*\[[^\]]*\]){0,2}\s*\{([^}]*)\}")
+    r"\\(?!setcite|citestyle|newcites|AtEvery|AtNext|Declare)[A-Za-z]*[cC]ite[A-Za-z]*\*?(?:\s*\[[^\]]*\]){0,2}\s*\{([^}]*)\}")
 RE_REF = re.compile(
     r"\\(?:ref|eqref|cref|Cref|autoref|pageref|vref|Vref|nameref|cpageref|Cpageref)"
     r"\*?\s*\{([^}]*)\}")
@@ -41,6 +41,9 @@ RE_GLSDEF = re.compile(
 RE_BIBKEY = re.compile(r"^\s*@(\w+)\s*[{(]\s*([^,\s]+)\s*,", re.M)
 
 
+RE_DIRECCION = re.compile(r"\\(?:url|nolinkurl|path|href)\s*\{[^{}]*\}")
+
+
 def strip_comment(line):
     """Quita el comentario (% no escapado) conservando el resto de la linea."""
     i = 0
@@ -48,7 +51,8 @@ def strip_comment(line):
     while i < n:
         c = line[i]
         if c == "\\":
-            i += 2
+            m = RE_DIRECCION.match(line, i)   # dentro de una direccion el % es un caracter mas
+            i = m.end() if m else i + 2
             continue
         if c == "%":
             return line[:i]
@@ -57,7 +61,7 @@ def strip_comment(line):
 
 
 def read_clean(path):
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
     return "\n".join(strip_comment(l) for l in text.split("\n"))
 
 
@@ -74,11 +78,13 @@ def collect_files(main, problems):
         found = []
         for m in RE_INCLUDE.finditer(text):
             name = m.group(1).strip()
-            p = ROOT / name
-            if not p.suffix:
-                p = p.with_suffix(".tex")
+            if "#" in name:   # dentro de una macro: el nombre llega como argumento
+                continue
+            p = ROOT / (name + ".tex")   # como LaTeX: un punto en el nombre no es una extension
+            if not p.is_file():
+                p = ROOT / name
             line = text.count("\n", 0, m.start()) + 1
-            if not p.exists():
+            if not p.is_file():
                 problems.append(prob(f, line, "include", f"fichero incluido no existe: {name}"))
                 continue
             found.append(p.resolve())
@@ -95,7 +101,7 @@ def prob(path, line, kind, msg):
 
 
 def keys(s):
-    return [k.strip() for k in s.split(",") if k.strip()]
+    return [k.strip() for k in s.split(",") if k.strip() and "#" not in k]
 
 
 def bibliografias(main):
@@ -103,7 +109,7 @@ def bibliografias(main):
     if (ROOT / "bib" / "tesis.bib").is_file():
         return [ROOT / "bib" / "tesis.bib"]
     res = []
-    for f in collect_files(main, []):
+    for f in collect_files(main, []) if main.is_file() else ():
         for m in re.finditer(r"\\(addbibresource|bibliography)\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}", read_clean(f)):
             for n in keys(m.group(2)):
                 res.append(ROOT / (n if n.endswith(".bib") else n + ".bib"))
@@ -111,6 +117,8 @@ def bibliografias(main):
 
 
 def check(main, bibs):
+    if not main.is_file():
+        return [prob(main, 0, "main", "no existe el documento principal")]
     problems = []
     files = collect_files(main, problems)
 
@@ -119,7 +127,7 @@ def check(main, bibs):
         if not bib.exists():
             problems.append(prob(bib, 0, "bib", "no existe el fichero .bib"))
             continue
-        for m in RE_BIBKEY.finditer(bib.read_text(encoding="utf-8", errors="replace")):
+        for m in RE_BIBKEY.finditer(bib.read_text(encoding="utf-8-sig", errors="replace")):
             if m.group(1).lower() not in ("comment", "string", "preamble"):
                 bibkeys.add(m.group(2))
     for f in files:   # bibliografia escrita a mano
@@ -133,6 +141,8 @@ def check(main, bibs):
         ln = lambda pos: text.count("\n", 0, pos) + 1
         for m in RE_LABEL.finditer(text):
             lab = m.group(1).strip()
+            if "#" in lab:
+                continue
             if lab in labels:
                 o = labels[lab]
                 problems.append(prob(f, ln(m.start()), "label_duplicado",

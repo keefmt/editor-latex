@@ -67,7 +67,7 @@ def entrada_tex(only=None, sin_imagenes=False):
     antes = SIN_IMAGENES if sin_imagenes else ""
     if not only:
         return antes + f"\\input{{{PRINCIPAL}}}" if antes or PRINCIPAL != "main.tex" else PRINCIPAL
-    if not re.fullmatch(r"[\w./-]+", only) or ".." in only:
+    if not re.fullmatch(r"[\w ./-]+", only) or ".." in only:
         raise ValueError(f"capitulo no valido: {only}")
     return f"{antes}\\includeonly{{{only}}}\\input{{{PRINCIPAL}}}"
 
@@ -75,7 +75,7 @@ def entrada_tex(only=None, sin_imagenes=False):
 def motor():
     """LuaLaTeX, salvo que el documento pida otro con '% !TEX program = pdflatex' al principio."""
     try:
-        inicio = (ROOT / PRINCIPAL).read_text(encoding="utf-8", errors="replace")[:2000]
+        inicio = (ROOT / PRINCIPAL).read_text(encoding="utf-8-sig", errors="replace")[:2000]
     except OSError:
         inicio = ""
     m = re.search(r"^%\s*!TEX\s+(?:TS-)?program\s*=\s*(pdflatex|xelatex|lualatex)\s*$", inicio, re.M | re.I)
@@ -163,6 +163,9 @@ def parse_log(log):
             res["citas_indefinidas" if m.group(1) == "Citation" else "refs_indefinidas"].append(m.group(2))
         elif "Warning" in ln:
             res["avisos"].append(ln.strip())
+        m = re.fullmatch(r"No file (.+\.tex)\.", ln.strip())   # LaTeX sigue sin dar error
+        if m:
+            res["avisos"].append(f"No se encuentra {m.group(1)}: el PDF sale sin ese texto.")
         m = re.search(r"Output written on .*\((\d+) pages?", ln)
         if m:
             res["paginas"] = int(m.group(1))
@@ -200,7 +203,7 @@ def errores_biber(out):
 def linea_de(rel, patron):
     """Primera linea de un fichero de la tesis que cumple el patron, o 0."""
     try:
-        for n, ln in enumerate((ROOT / rel).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        for n, ln in enumerate((ROOT / rel).read_text(encoding="utf-8-sig", errors="replace").splitlines(), 1):
             if re.search(patron, ln):
                 return n
     except OSError:
@@ -362,7 +365,12 @@ def build(max_passes, only=None, fresh=False, sin_imagenes=False):
                 pass
         if fresh or turno.sucio:
             borrar_auxiliares()
+        viejos = leer_aux() != ""
         status = compilar(max_passes, only, sin_imagenes)
+        if status.pop("por_auxiliares", False) and viejos:   # restos de la version anterior: una vez mas, desde cero
+            borrar_auxiliares()
+            status = compilar(max_passes, only, sin_imagenes)
+            status.pop("por_auxiliares", None)
         return status
     finally:
         turno.soltar(status.pop("auxiliares_fiables"))
@@ -387,7 +395,9 @@ def compilar(max_passes, only, sin_imagenes=False):
             errores = [{"fichero": "", "linea": 0,
                         "mensaje": "LaTeX falló sin un error reconocible. Final del log:\n" + cola}]
         # Un auxiliar con el error dentro haria fallar tambien la compilacion siguiente
-        status["auxiliares_fiables"] = ok or bool(del_log) and not any(es_generado(e["fichero"]) for e in del_log)
+        generado = any(es_generado(e["fichero"]) for e in del_log)
+        status["auxiliares_fiables"] = ok or bool(del_log) and not generado
+        status["por_auxiliares"] = generado
         status.update(
             ok=ok, errores=[situar_en_origen(e) for e in errores], avisos=r["avisos"] + extra,
             citas_indefinidas=sorted(set(r["citas_indefinidas"])),
@@ -402,7 +412,7 @@ def compilar(max_passes, only, sin_imagenes=False):
             recuperar_bueno()
         status["segundos"] = round(time.time() - t0, 1)
         (BUILD / "status.json").write_text(json.dumps(
-            {k: v for k, v in status.items() if k != "auxiliares_fiables"},
+            {k: v for k, v in status.items() if k not in ("auxiliares_fiables", "por_auxiliares")},
             ensure_ascii=False, indent=2), encoding="utf-8")
         return status
 
@@ -410,11 +420,13 @@ def compilar(max_passes, only, sin_imagenes=False):
         return [{"fichero": "", "linea": 0, "mensaje": msg}]
 
     carpetas_include()
-    log_viejo = BUILD / f"{JOB}.log"
-    try:
-        log_viejo.unlink()   # si LaTeX no llega a arrancar, no se lee el log anterior
-    except OSError:
-        pass
+    # El log: si LaTeX no llega a arrancar, no se lee el anterior. Los otros los vuelve a escribir LaTeX si el
+    # documento tiene bibliografia o siglas; si ya no las tiene, los viejos harian fallar a biber o a makeglossaries
+    for ext in (".log", ".bcf", ".glo", ".acn"):
+        try:
+            (BUILD / (JOB + ext)).unlink()
+        except OSError:
+            pass
     rc, out = lualatex(only, sin_imagenes)
     if rc != 0:
         return finish(propio(out) if rc == -1 else [])

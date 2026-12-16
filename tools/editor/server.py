@@ -227,7 +227,10 @@ def codificar(texto, raw):
 def decode(raw):
     if raw.startswith(b"\xef\xbb\xbf"):
         raw = raw[3:]
-    return raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    try:
+        return raw.decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError:   # se busca y se cuenta en el mismo texto que muestra el editor
+        return raw.decode("cp1252", errors="replace").replace("\r\n", "\n")
 
 
 def decode_editable(raw):
@@ -297,7 +300,8 @@ def mtime_of(path):
 
 
 # ------------------------------------------------------------ recuentos
-RE_COMENT = re.compile(r"(?<!\\)%.*$", re.M)
+# el grupo 1 son las direcciones: dentro de \\url{...%20...} el % no es un comentario
+RE_COMENT = re.compile(r"(\\(?:url|nolinkurl|path|href)\s*\{[^{}\n]*\})|(?<!\\)%.*$", re.M)
 RE_TODO = re.compile(r"\\(?:todo|TODO)\b")
 RE_QUITAR = [
     re.compile(r"\\(?:todo|TODO)\b(?:\[[^\]]*\])?(?:\{(?:[^{}]|\{[^{}]*\})*\})?"),
@@ -314,7 +318,7 @@ RE_PAL = re.compile(r"[^\W\d_][\w'’-]*")
 
 
 def strip_comments(t):
-    return RE_COMENT.sub("", t)
+    return RE_COMENT.sub(lambda m: m.group(1) or "", t)
 
 
 def contar(texto):
@@ -606,7 +610,7 @@ RE_TODO_COM = re.compile(r"(?<!\\)%\s*(TODO|FIXME)\b[:\s-]*(.*)$", re.I)
 
 def _enmascarar_comentarios(t):
     """Sustituye los comentarios por espacios (mismo largo): conserva lineas y posiciones."""
-    return RE_COMENT.sub(lambda m: " " * len(m.group(0)), t)
+    return RE_COMENT.sub(lambda m: m.group(1) or " " * len(m.group(0)), t)
 
 
 def _opcional_balanceado(t, i):
@@ -1218,14 +1222,22 @@ def api_sumatra():
         copiar(pdf_visible(), pdf)   # compilacion interrumpida: recupera el ultimo completo
     if not pdf.is_file():
         raise ApiError(404, "no hay PDF compilado")
-    subprocess.Popen([SUMATRA, "-reuse-instance", str(pdf)], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     creationflags=DETACHED | NEW_GROUP, close_fds=True)
+    try:
+        subprocess.Popen([SUMATRA, "-reuse-instance", str(pdf)], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=DETACHED | NEW_GROUP, close_fds=True)
+    except FileNotFoundError:
+        raise ApiError(404, "no está instalado. El PDF se ve igual en el panel de la derecha")
     return {"ok": True}
 
 
+def sin_comillas(ruta):
+    """«Copiar como ruta de acceso» del Explorador pone la ruta entre comillas."""
+    return ruta.strip().strip('"') if isinstance(ruta, str) else ruta
+
+
 def api_config_post(b):
-    p = b.get("python_figuras")
+    p = sin_comillas(b.get("python_figuras"))
     if not isinstance(p, str) or not Path(p).is_file():
         raise ApiError(400, "el fichero del intérprete no existe")
     with editar_config() as cfg:
@@ -1243,7 +1255,7 @@ def subcarpeta(cap):
 
 
 def api_table(b):
-    origen = b.get("origen")
+    origen = sin_comillas(b.get("origen"))
     sub, nombre = subcarpeta(str(b.get("capitulo", ""))), str(b.get("nombre", ""))
     if not re.fullmatch(r"[A-Za-z0-9_-]+", nombre):
         raise ApiError(400, "nombre solo admite letras, números, _ y -")
@@ -1273,7 +1285,7 @@ def api_table(b):
 
 def api_figure(b):
     sub, nombre = subcarpeta(str(b.get("capitulo", ""))), str(b.get("nombre", ""))
-    script = b.get("script")
+    script = sin_comillas(b.get("script"))
     if not re.fullmatch(r"[A-Za-z0-9_-]+", nombre):
         raise ApiError(400, "nombre solo admite letras, números, _ y -")
     if not isinstance(script, str) or not os.path.isabs(script) or not Path(script).is_file() \
@@ -1670,6 +1682,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(e.code, {"error": e.msg, **e.extra})
         except (BrokenPipeError, ConnectionError):
             pass
+        except PermissionError as e:
+            self._error_permiso(e)
         except Exception as e:  # no tumbar el servidor por un fallo de un endpoint
             try:
                 self._json(500, {"error": f"{type(e).__name__}: {e}"})
@@ -1719,6 +1733,12 @@ class Handler(BaseHTTPRequestHandler):
             "/api/plantilla": lambda: api_plantilla(b),
             "/api/elegir_carpeta": api_elegir_carpeta,
         }.get(p, lambda: None)()
+
+    def _error_permiso(self, e):
+        if not e.filename:
+            return self._json(500, {"error": f"{type(e).__name__}: {e}"})
+        self._json(423, {"error": f"Windows no deja usar {Path(e.filename2 or e.filename).name}: "
+                                  "es de solo lectura o lo tiene abierto otro programa"})
 
     def _con_proyecto(self, metodo, p, q):
         if metodo == "GET" and p == "/pdf":
