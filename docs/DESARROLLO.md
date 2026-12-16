@@ -12,6 +12,7 @@ Navegador  <- HTTP local ->  server.py  -> build.py          -> lualatex, biber�
                                         -> csv2booktabs.py
                                         -> exportar_word.py  -> pandoc
                                         -> git
+                           chat.py    -> claude
 ```
 
 Las herramientas se ejecutan como procesos aparte. Si se cierra el servidor durante una compilación, LaTeX también se detiene.
@@ -36,6 +37,8 @@ Las herramientas se ejecutan como procesos aparte. Si se cierra el servidor dura
 | `tools\editor\historial.py` | Versiones y comparación |
 | `tools\editor\synctex.py` | Correspondencia entre el PDF y el código |
 | `tools\editor\buscar_re.py` | Búsqueda con expresiones regulares, con límite de tiempo |
+| `tools\editor\chat.py` | Chat: lanza el programa oficial `claude` con la sesión de cada usuario |
+| `tools\editor\asistente\CLAUDE.md` | Instrucciones del chat, que `chat.py` envía en cada mensaje |
 | `tools\editor\plantillas\basico\` | Plantilla «Documento básico» |
 | `tools\editor\static\` | Interfaz: `index.html`, `app.css`, `app.js`, `autocomplete.js` y `visor.mjs` |
 | `tools\editor\static\vendor\` | CodeMirror y PDF.js |
@@ -89,7 +92,16 @@ py tools\csv2booktabs.py datos.csv -o tabla.tex --label tab:datos
 - Se comprueban las cabeceras `Host` y `Origin`, para que otra página web no pueda usar la API.
 - Las rutas se limitan al proyecto abierto, y `.git` no es accesible.
 - Cada petición indica su proyecto. Una pestaña de un proyecto anterior se rechaza con un 412 y no escribe nada.
-- La aplicación no usa servicios externos.
+- La aplicación no usa servicios externos, salvo el chat si el usuario inicia sesión en él.
+
+### Chat
+
+- La aplicación no pide, lee ni guarda credenciales. Cada usuario inicia sesión en su terminal con el programa oficial, en una carpeta propia (`CLAUDE_CONFIG_DIR`).
+- En cada mensaje se comprueba que la cuenta es de suscripción. Se quitan del entorno las claves y los destinos alternativos, y se corta la respuesta si el programa arranca con clave de API o con herramientas, o si empieza a gastar créditos de pago.
+- Claude se ejecuta sin herramientas, memoria, complementos ni acceso a ficheros (`--tools ""`, `--safe-mode`). No uses `--bare`: exige una clave de API.
+- El texto va por la entrada estándar, con etiquetas irrepetibles para que un documento no se haga pasar por el usuario. Las respuestas se pintan como texto, nunca como HTML.
+- `claude auth status` devuelve el correo: no debe salir de `chat.py`.
+- `test_chat.py` comprueba todo esto con un programa falso, sin llamar a Claude.
 
 Compilar un documento o ejecutar un script de figura es ejecutar código. Abre solo proyectos y scripts de confianza.
 

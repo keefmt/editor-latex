@@ -40,13 +40,14 @@ if str(TOOLS) not in sys.path:
 from build import copiar, pdf_completo  # noqa: E402
 from trabajo_win import Trabajo  # noqa: E402
 import capitulos  # noqa: E402
+import chat  # noqa: E402
 import historial  # noqa: E402
 import motor  # noqa: E402
 import proyectos  # noqa: E402
 import synctex  # noqa: E402
 
 CONFIG = HERE / "config.json"
-SUMATRA = r"C:\Users\millaaj\LaTex\tools_ext\SumatraPDF\SumatraPDF-3.6.1-64.exe"
+SUMATRA = str(APP.parent / "tools_ext" / "SumatraPDF" / "SumatraPDF-3.6.1-64.exe")
 
 TOKEN = secrets.token_urlsafe(24)
 PORT = 8765
@@ -1661,6 +1662,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._responder(self._ruta_inicio(metodo, p))
             if p != "/pdf" and not p.startswith("/api/"):
                 raise ApiError(404, "ruta no encontrada")
+            if metodo == "POST" and p == "/api/chat":
+                return self._chat()
             with usar_proyecto(self.headers.get("X-Proyecto") or q.get("p", [""])[0]):
                 self._con_proyecto(metodo, p, q)
         except ApiError as e:
@@ -1672,6 +1675,30 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(500, {"error": f"{type(e).__name__}: {e}"})
             except Exception:
                 pass
+
+    def _chat(self):
+        """Respuesta en directo, una línea JSON por evento. El proyecto solo se ocupa al preparar la pregunta."""
+        with usar_proyecto(self.headers.get("X-Proyecto", "")):
+            tesis = es_tesis()
+        try:
+            eventos = chat.conversar(*chat.preparar(self.cuerpo, tesis))
+            primero = next(eventos)
+        except chat.Fallo as e:
+            raise ApiError(e.code, e.msg)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            while primero:
+                self.wfile.write(json.dumps(primero, ensure_ascii=False).encode("utf-8") + b"\n")
+                self.wfile.flush()
+                primero = next(eventos, None)
+        except OSError:
+            pass            # el navegador ha cortado
+        finally:
+            eventos.close()
 
     def _responder(self, r):
         if r is None:
@@ -1723,6 +1750,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/pdf_info": lambda: {"pdf": info_pdf()},
                 "/api/synctex_ver": lambda: api_synctex_ver(q),
                 "/api/synctex_editar": lambda: api_synctex_editar(q),
+                "/api/chat_estado": chat.estado,
             }.get(p, lambda: None)()
         if m == "POST":
             b = self.cuerpo
@@ -1743,6 +1771,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/import_png": lambda: api_import_png(b),
                 "/api/git_commit": lambda: api_git_commit(b),
                 "/api/git_iniciar": api_git_iniciar,
+                "/api/chat_cancelar": chat.Charla.cancelar,
             }.get(p, lambda: None)()
         return None
 

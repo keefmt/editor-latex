@@ -27,6 +27,7 @@ Sin ellos la aplicación funciona, salvo la función indicada.
 | [pandoc](https://pandoc.org/installing.html) | Exportar a Word | 3.11 |
 | openpyxl (paquete de Python) | Crear tablas desde `.xlsx`. Con `.csv` no hace falta | 3.1.5 |
 | [SumatraPDF](https://www.sumatrapdfreader.org/download-free-pdf-viewer) | Abrir el PDF en una ventana aparte | 3.6.1 |
+| [Claude Code](https://claude.com/claude-code), con una suscripción de Claude | Chat | 2.1.322 |
 | pytest (paquete de Python) | Ejecutar los tests | 8.4.2 |
 
 ## Instalación guiada
@@ -97,7 +98,7 @@ git config --global user.email "tu@correo.com"
 
 #### SumatraPDF
 
-El instalador no lo incluye, porque la aplicación ya muestra el PDF. Su ruta está escrita en el código y hay que adaptarla a tu equipo. Cambia la línea `SUMATRA = …` en estos dos ficheros:
+El instalador no lo incluye, porque la aplicación ya muestra el PDF. La aplicación lo busca en `tools_ext\SumatraPDF\SumatraPDF-3.6.1-64.exe`, junto a la carpeta `editor-latex`. Si lo tienes en otro sitio, cambia la línea `SUMATRA = …` en estos dos ficheros:
 
 - `tools\build.py`
 - `tools\editor\server.py`
@@ -152,5 +153,7 @@ Después vuelve a arrancarla. Si ya tenías la página abierta, recárgala con C
 | Aparecen avisos de MiKTeX sobre actualizaciones | No afectan al resultado. Desaparecen al buscar actualizaciones en MiKTeX Console |
 
 ## Desinstalación
+
+Si has usado el chat, cierra antes su sesión con el botón **Cuenta** y borra la carpeta `.editor-latex` de tu carpeta de usuario.
 
 Borra la carpeta `editor-latex`. Dentro están también tu configuración y las copias automáticas (`tools\editor\.copias\` y `tools\editor\.respaldos\`), así que comprueba antes que no las necesitas. La carpeta `proyectos` es independiente y contiene tus documentos.

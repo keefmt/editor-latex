@@ -56,6 +56,7 @@
     <symbol id="i-puntos" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.1" fill="currentColor"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor"/></symbol>
     <symbol id="i-grafica" viewBox="0 0 16 16"><path d="M2.5 2v11.5H14"/><path d="M5 10.5l3-3.5 2 2 3.5-4.5"/></symbol>
     <symbol id="i-cambio" viewBox="0 0 16 16"><path d="M2.5 5.5h10M10 3l2.5 2.5L10 8M13.5 10.5h-10M6 8L3.5 10.5 6 13"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 16 16"><path d="M3 3h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7.5L4.5 13.5V11H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/></symbol>
     <symbol id="i-concentrar" viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></symbol>
   </defs>
 </svg>
@@ -187,6 +188,7 @@
     <div class="ptabs" role="tablist" aria-label="Paneles">
       <button id="ptab-pdf" class="activa" role="tab" aria-selected="true" aria-controls="panel-pdf" data-panel="pdf"><svg class="icono"><use href="#i-fichero"/></svg>PDF</button>
       <button id="ptab-build" role="tab" aria-selected="false" aria-controls="panel-build" data-panel="build"><svg class="icono"><use href="#i-lista"/></svg>Compilación<span id="ptab-build-n" class="insignia" hidden></span></button>
+      <button id="ptab-chat" role="tab" aria-selected="false" aria-controls="panel-chat" data-panel="chat"><svg class="icono"><use href="#i-chat"/></svg>Chat</button>
     </div>
 
     <div id="panel-pdf" class="panel-tab" role="tabpanel">
@@ -212,6 +214,26 @@
       <div class="build-barra"><span id="build-resumen" class="estado-build"></span></div>
       <div id="lista-build"></div>
       <p id="build-vacio" class="vacio">Aún no se ha compilado. Pulsa «Compilar» o «Comprobar referencias».</p>
+    </div>
+
+    <div id="panel-chat" class="panel-tab" role="tabpanel" aria-label="Chat con Claude" hidden>
+      <div id="chat-acceso" class="chat-acceso"></div>
+      <div id="chat-zona" class="chat-zona" hidden>
+        <div class="chat-cab">
+          <span id="chat-plan" class="chat-plan"></span>
+          <button id="btn-chat-cuenta" title="Cambiar de cuenta o cerrar la sesión">Cuenta</button>
+          <button id="btn-chat-nuevo" title="Borra esta conversación y empieza otra">Nueva</button>
+        </div>
+        <div id="chat-lista" class="chat-lista" role="log" aria-label="Conversación" tabindex="0"></div>
+        <form id="chat-form" class="chat-form">
+          <textarea id="chat-texto" rows="3" maxlength="8000" placeholder="Pregunta sobre tu texto o sobre LaTeX…" aria-label="Mensaje para Claude"></textarea>
+          <div class="chat-pie">
+            <label>Enviar también <select id="chat-adjunto"><option value="fichero">el fichero abierto</option><option value="seleccion">el texto seleccionado</option><option value="nada">nada más</option></select></label>
+            <button id="btn-chat-parar" type="button" class="peligro" hidden>Detener</button>
+            <button id="btn-chat-enviar" type="submit" class="primario" title="Enviar (Enter). Mayús+Enter: línea nueva">Enviar</button>
+          </div>
+        </form>
+      </div>
     </div>
   </aside>
 </main>

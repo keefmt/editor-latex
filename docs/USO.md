@@ -119,6 +119,26 @@ plt.plot([1, 2, 3])
 plt.savefig(sys.argv[1])
 ```
 
+## Chat con Claude
+
+Es opcional. Necesita [Claude Code](https://claude.com/claude-code) instalado y una suscripción de Claude (Pro, Max, Ultra, Team o Enterprise).
+
+1. Abre la pestaña **Chat**, a la derecha.
+2. La primera vez, copia la orden que aparece, pégala en una ventana nueva de PowerShell e inicia sesión en el navegador. Cierra después esa ventana.
+3. Pulsa **Comprobar de nuevo** y acepta el aviso.
+4. Di sobre qué tema quieres escribir y pregunta.
+
+**Enviar también** decide qué acompaña a tu mensaje: el fichero abierto, el texto seleccionado o nada más. **Detener** corta la respuesta y **Nueva** empieza otra conversación. **Cuenta** muestra la orden para cerrar la sesión.
+
+Qué debes saber:
+
+- **Cuenta.** La sesión del chat es independiente de la de Claude Code y se guarda en `.editor-latex\claude`, en tu carpeta de usuario.
+- **Coste.** Gasta el límite de tu plan, que se comparte con Claude y Claude Code. Para no tener cargos extra, desactiva «Usage credits» en [los ajustes de tu cuenta](https://claude.ai/settings/usage).
+- **Privacidad.** Tu mensaje, la conversación y el texto adjunto se envían a Anthropic. Claude Code añade también el correo de tu cuenta, la fecha y la versión de Windows. La aplicación tapa tu correo si aparece en una respuesta.
+- **Conversación.** No se guarda: se pierde al recargar la página.
+- **Tesis.** En los proyectos con una carpeta `capitulos`, Claude no redacta texto, solo lo revisa y resuelve dudas. Sigue el protocolo de IA de la Universidad de Cantabria.
+- **Instrucciones.** Puedes cambiar cómo responde en `tools\editor\asistente\CLAUDE.md`. No hace falta reiniciar.
+
 ## Exportar a Word
 
 Pasan el texto, la numeración, las siglas, las citas, las referencias cruzadas, las ecuaciones, las tablas y las imágenes. No pasan la maquetación, la portada ni los dibujos TikZ. Los avisos aparecen en la pestaña Compilación.

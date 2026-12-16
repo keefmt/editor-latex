@@ -1,6 +1,6 @@
 # Editor LaTeX local
 
-Aplicación para escribir documentos LaTeX en tu propio equipo, con el estilo de Overleaf: los ficheros a la izquierda, el editor en el centro y el PDF a la derecha. Los documentos no salen del ordenador y, una vez instalada, funciona sin conexión.
+Aplicación para escribir documentos LaTeX en tu propio equipo, con el estilo de Overleaf: los ficheros a la izquierda, el editor en el centro y el PDF a la derecha. Una vez instalada, funciona sin conexión y los documentos no salen del ordenador, salvo lo que envíes a Claude si usas el chat, que es opcional.
 
 Nació para escribir una tesis doctoral, pero sirve para cualquier documento LaTeX: artículos, informes o libros.
 
@@ -150,6 +150,17 @@ El botón **Descargar LaTeX**, en la cabecera, descarga el proyecto completo en 
 - La pestaña Figuras inserta cualquiera de ellas en el cursor, indica dónde se usa y copia su etiqueta.
 
 ![Crear una tabla desde un CSV o un Excel](docs/img/tabla.png)
+
+### Chat con Claude (opcional)
+
+La pestaña **Chat** permite preguntar a Claude sobre tu texto o sobre LaTeX. Pregunta siempre sobre qué tema quieres escribir y responde como editor de LaTeX y especialista en ese tema.
+
+- **Cada persona usa su cuenta.** Necesita [Claude Code](https://claude.com/claude-code) y una suscripción de Claude (Pro o superior). La primera vez se inicia sesión con una orden que muestra la pestaña. La aplicación no ve la contraseña.
+- **Sin clave de API.** Gasta el límite de tu plan. Si la cuenta es de pago por API, el chat no la usa.
+- **Solo lee lo que le envías.** Claude no puede abrir otros ficheros ni cambiar nada, y la conversación no se guarda.
+- **A tu medida.** Sus instrucciones están en `tools\editor\asistente\CLAUDE.md`.
+
+Lo que envías va a Anthropic. Detalles en la [guía de uso](docs/USO.md#chat-con-claude).
 
 ### Exportación a Word
 

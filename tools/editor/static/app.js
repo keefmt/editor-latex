@@ -1619,7 +1619,8 @@
       b.setAttribute('aria-selected', act ? 'true' : 'false');
       b.tabIndex = act ? 0 : -1;
     });
-    for (const n of ['pdf', 'build']) $('panel-' + n).hidden = n !== nombre;
+    for (const n of ['pdf', 'build', 'chat']) $('panel-' + n).hidden = n !== nombre;
+    if (nombre === 'chat' && PROYECTO && !CHAT.pedido) cargarChat();
   }
   function iniciarPestanasPanel() {
     document.querySelectorAll('.ptabs button').forEach((b) =>
@@ -2441,6 +2442,7 @@
       { etq: 'Ficheros', tipo: 'Navegar', ic: 'i-carpeta', run: verLTab('ficheros') },
       { etq: 'Ir a PDF', tipo: 'Navegar', ic: 'i-fichero', run: verPanel('pdf') },
       { etq: 'Ir a Compilación', tipo: 'Navegar', ic: 'i-lista', run: verPanel('build') },
+      { etq: 'Ir al chat con Claude', tipo: 'Navegar', ic: 'i-chat', run: verPanel('chat') },
       { etq: 'Ir a Figuras y tablas', tipo: 'Navegar', ic: 'i-imagen', run: verLTab('recursos') },
     ];
   }
@@ -3010,6 +3012,146 @@
     $('inicio').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); cerrarInicio(); } });
   }
 
+  /* ===================== 12 bis. Chat con Claude ===================== */
+  // La conversación solo está en esta página: no se guarda en el disco ni en el navegador.
+  // Todo lo que llega de Claude se pinta como texto, nunca como HTML.
+  const CHAT = { turnos: [], corte: null, pedido: false };
+  const CHAT_OK = 'editor_chat_aceptado';
+  const chatSaludo = () => [{ de: 'claude', texto: '¿Sobre qué tema quieres escribir?' }];   // abre cada conversación, sin gastar el límite
+
+  function chatCopiar(texto) {
+    return el('button', { type: 'button', text: 'Copiar', onclick: async (e) => {
+      const b = e.currentTarget;
+      try { await navigator.clipboard.writeText(texto); b.textContent = 'Copiado'; } catch (err) { b.textContent = 'No se pudo copiar'; }
+      setTimeout(() => { b.textContent = 'Copiar'; }, 2000);
+    } });
+  }
+  function chatAcceso(titulo, ...hijos) {
+    const a = $('chat-acceso'); a.textContent = ''; a.hidden = false; $('chat-zona').hidden = true;
+    a.append(el('h3', { text: titulo }), ...hijos.filter(Boolean));
+  }
+  const chatOrden = (orden) => el('div', { class: 'chat-orden' }, el('code', { text: orden }), chatCopiar(orden));
+  const chatReintentar = () => el('button', { type: 'button', class: 'primario', text: 'Comprobar de nuevo', onclick: cargarChat });
+
+  async function cargarChat() {
+    CHAT.pedido = true;
+    chatAcceso('Comprobando la sesión…');
+    const r = await api('GET', '/api/chat_estado', undefined, 40000);
+    if (!r.ok) { chatAcceso('No se pudo comprobar la sesión', el('p', { text: errTxt(r) }), chatReintentar()); return; }
+    CHAT.estado = r.data;
+    if (!r.data.instalado) {
+      chatAcceso('Falta Claude Code', el('p', { text: 'El chat usa el programa Claude Code con tu suscripción. Instálalo desde claude.com/claude-code y vuelve aquí.' }), chatReintentar());
+    } else if (!r.data.sesion) {
+      chatAcceso('Inicia sesión con tu cuenta de Claude',
+        r.data.otra_cuenta ? el('p', { class: 'caja-bloqueo', text: 'La sesión actual no es de una suscripción de Claude (puede ser de pago por API), así que el chat no la usa. Entra con tu cuenta de claude.ai.' }) : null,
+        el('p', { text: 'Cada persona usa la suya. Pega esta orden en una ventana nueva de PowerShell, entra en el navegador y cierra después esa ventana:' }),
+        chatOrden(r.data.entrar),
+        el('p', { class: 'ayuda', text: 'Esta app no ve tu contraseña ni tus credenciales. La sesión es solo para el chat: no usa la que tengas en Claude Code.' }),
+        chatReintentar());
+    } else if (lsGet(CHAT_OK) !== '1') {
+      chatAcceso('Antes de empezar',
+        el('p', { text: 'Tus mensajes, la conversación y el texto que adjuntes se envían a Anthropic con tu cuenta, y gastan el límite de tu plan ' + r.data.plan + '.' }),
+        el('p', { text: 'Claude no puede leer otros ficheros ni cambiar nada. La conversación no se guarda: se pierde al recargar la página.' }),
+        el('button', { type: 'button', class: 'primario', text: 'Aceptar y usar el chat', onclick: () => { lsSet(CHAT_OK, '1'); abrirChat(); } }));
+    } else abrirChat();
+  }
+  function abrirChat() {
+    $('chat-acceso').hidden = true; $('chat-zona').hidden = false;
+    $('chat-plan').textContent = 'Claude · plan ' + CHAT.estado.plan;
+    pintarChat(); $('chat-texto').focus();
+  }
+  function pintarTurno(nodo, texto) {
+    nodo.textContent = '';
+    texto.split(/^```/m).forEach((parte, i) => {
+      if (i % 2) {
+        const cod = parte.replace(/^[^\n]*\n?/, '').replace(/\n$/, '');
+        nodo.append(el('div', { class: 'chat-codigo' }, el('pre', { text: cod }), chatCopiar(cod)));
+      } else if (parte.trim()) nodo.append(el('p', null, parte.trim().split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((x, j) => (j % 2 ? (x[0] === '`' ? el('code', { text: x.slice(1, -1) }) : el('b', { text: x.slice(2, -2) })) : x))));
+    });
+  }
+  function nodoTurno(t) {
+    const cuerpo = el('div', { class: 'chat-cuerpo' });
+    pintarTurno(cuerpo, t.texto);
+    $('chat-lista').append(el('div', { class: 'chat-turno ' + t.de }, el('strong', { text: t.de === 'usuario' ? 'Tú' : 'Claude' }), cuerpo));
+    return cuerpo;
+  }
+  function pintarChat() {
+    $('chat-lista').textContent = '';
+    if (!CHAT.turnos.length) CHAT.turnos = chatSaludo();
+    if (CHAT.turnos.length === 1) {
+      $('chat-lista').append(el('p', { class: 'ayuda', text: state.tesis
+        ? 'Pregunta por tu texto, pide que revise la gramática o resuelve dudas de LaTeX. Por el protocolo de IA de la UC, Claude no redacta texto de la tesis. Si usas sus respuestas en la tesis, anótalo en tu registro de IA.'
+        : 'Pregunta por tu texto o resuelve dudas de LaTeX.' }));
+    }
+    CHAT.turnos.forEach(nodoTurno);
+  }
+  function chatOcupado(si) {
+    $('btn-chat-enviar').hidden = si; $('btn-chat-parar').hidden = !si; $('btn-chat-nuevo').disabled = si; $('btn-chat-cuenta').disabled = si;
+  }
+  function chatAviso(txt) { $('chat-lista').append(el('div', { class: 'caja-bloqueo', role: 'alert', text: txt })); chatAbajo(true); }
+  function chatAbajo(forzar) {
+    const l = $('chat-lista');
+    if (forzar || l.scrollHeight - l.scrollTop - l.clientHeight < 80) l.scrollTop = l.scrollHeight;
+  }
+  async function enviarChat() {
+    const mensaje = $('chat-texto').value.trim();
+    if (!mensaje || CHAT.corte) return;
+    const que = $('chat-adjunto').value;
+    const adjunto = !state.path || que === 'nada' ? '' : que === 'seleccion' ? cm.getSelection() : cm.getValue();
+    if (que === 'seleccion' && !adjunto) { chatAviso('No hay texto seleccionado en el editor.'); return; }
+    const historial = CHAT.turnos.slice();
+    nodoTurno({ de: 'usuario', texto: mensaje });
+    const nodo = nodoTurno({ de: 'claude', texto: '' });
+    nodo.append(el('p', { class: 'ayuda', text: 'Pensando…' }));
+    chatAbajo(true);
+    $('chat-texto').value = '';
+    chatOcupado(true);
+    CHAT.corte = new AbortController();
+    let texto = '', error = '', fin = false, sinSesion = false;
+    try {
+      const r = await fetch('/api/chat', {
+        method: 'POST', headers: { ...cabeceras(), 'Content-Type': 'application/json' }, signal: CHAT.corte.signal,
+        body: JSON.stringify({ mensaje, historial, adjunto, fichero: adjunto ? state.path : '' }),
+      });
+      if (!r.ok) error = ((await r.json().catch(() => null)) || {}).error || 'Error HTTP ' + r.status;
+      else {
+        const lector = r.body.pipeThrough(new TextDecoderStream()).getReader();
+        for (let resto = ''; ;) {
+          const { done, value } = await lector.read();
+          if (done) break;
+          const lineas = (resto + value).split('\n'); resto = lineas.pop();
+          for (const l of lineas) {
+            const e = JSON.parse(l);
+            if (e.t === 'texto') { texto += e.v; pintarTurno(nodo, texto); chatAbajo(); }
+            else if (e.t === 'error') { error = e.v; sinSesion = e.sesion === false; }
+            else if (e.t === 'fin') fin = true;
+          }
+        }
+        if (!fin && !error) error = 'La respuesta se ha cortado.';
+      }
+    } catch (e) { error = 'Sin conexión con el servidor.'; }
+    CHAT.corte = null;
+    chatOcupado(false);
+    if (texto) CHAT.turnos.push({ de: 'usuario', texto: mensaje }, { de: 'claude', texto });
+    else { nodo.parentNode.remove(); if (!$('chat-texto').value) $('chat-texto').value = mensaje; }   // sin respuesta: no se pierde la pregunta
+    if (sinSesion) { cargarChat(); return; }
+    if (error) chatAviso(error);
+  }
+  function iniciarChat() {
+    $('chat-form').addEventListener('submit', (e) => { e.preventDefault(); enviarChat(); });
+    $('chat-texto').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.isComposing) { e.preventDefault(); enviarChat(); }
+    });
+    $('btn-chat-parar').addEventListener('click', () => api('POST', '/api/chat_cancelar', {}));
+    $('btn-chat-nuevo').addEventListener('click', () => { CHAT.turnos = []; pintarChat(); $('chat-texto').focus(); });
+    $('btn-chat-cuenta').addEventListener('click', async () => {
+      await dialogo('Cuenta de Claude', el('div', null,
+        el('p', { text: 'Para cerrar la sesión del chat, o entrar después con otra cuenta, pega esta orden en una ventana nueva de PowerShell y ciérrala al terminar:' }),
+        chatOrden(CHAT.estado.salir)), [{ texto: 'Cerrar', valor: null }]);
+      cargarChat();
+    });
+  }
+
   /* ===================== 13. Arranque ===================== */
   window.__editor = { cm, openFile, state, contarPalabras };
 
@@ -3020,6 +3162,7 @@
   iniciarPlegado();
   iniciarMenus();
   iniciarPestanasPanel();
+  iniciarChat();
   iniciarTabsFicheros();
   iniciarBarraEstado();
   iniciarNavegacion();

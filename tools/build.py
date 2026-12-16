@@ -30,7 +30,7 @@ JOB = "main"
 TIMEOUT = 300
 # En TeX Live evita que TeX parta las lineas del log; MiKTeX lo ignora (ver unir_lineas)
 ENV = dict(os.environ, max_print_line="10000", error_line="254", half_error_line="238")
-SUMATRA = r"C:\Users\millaaj\LaTex\tools_ext\SumatraPDF\SumatraPDF-3.6.1-64.exe"
+SUMATRA = str(Path(__file__).resolve().parents[2] / "tools_ext" / "SumatraPDF" / "SumatraPDF-3.6.1-64.exe")
 
 
 def run(cmd, label, cwd=ROOT):
