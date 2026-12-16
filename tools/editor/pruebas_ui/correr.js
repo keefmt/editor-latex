@@ -5,7 +5,7 @@ const { entorno } = require('./arnes.js');
 
 (async () => {
   const filtro = process.argv[2] || '';
-  const casos = [...require('./fallos.js'), ...require('./jornadas.js')].filter(([n]) => n.includes(filtro));
+  const casos = [...require('./fallos.js'), ...require('./jornadas.js'), ...require('./mejoras.js')].filter(([n]) => n.includes(filtro));
   let mal = 0;
   for (const [nombre, f, opciones] of casos) {
     let e = null;

@@ -518,6 +518,44 @@ def describir_citas(texto):
     return res
 
 
+RE_ETIQUETA = re.compile(
+    r"\\(?:begin\{(?P<abre>[^}]+)\}|(?P<cierra>end)\{[^}]+\}|label\{(?P<clave>[^}]+)\}|(?P<pie>caption)\*?(?![A-Za-z])"
+    r"|(?:part|chapter|(?:sub){0,2}section|(?:sub)?paragraph)\*?(?![A-Za-z]))")
+
+
+def _llano(v):
+    """Texto de un pie o de un titulo, sin ordenes de LaTeX."""
+    for r in RE_QUITAR:
+        v = r.sub(" ", v)
+    v = re.sub(r"\\[A-Za-z]+\s*|\\['`^\"]|[{}]", "", v)
+    return " ".join(re.sub(r"\\[^%&#_$]|~|\\", " ", re.sub(r"\\([%&#_$])", r"\1", v)).split())[:160]
+
+
+def describir_etiquetas(texto):
+    """{etiqueta: pie de su figura o tabla, o titulo de su seccion}; vacio en ecuaciones, listas, etc."""
+    t, res, titulo, pila = strip_comments(texto), {}, "", []   # pila: [pie o titulo, etiquetas que lo esperan] de cada entorno
+    for m in RE_ETIQUETA.finditer(t):
+        if m["abre"]:
+            if m["abre"] != "document":
+                pila.append(["", []])
+        elif m["cierra"]:
+            if pila:
+                pila.pop()
+        elif m["clave"]:
+            res[m["clave"]] = pila[-1][0] if pila else titulo
+            if pila and not pila[-1][0]:
+                pila[-1][1].append(m["clave"])
+        else:
+            v = _llano(_grupo(t, _opcional(t, m.end())[1])[0] or "")
+            if not pila:
+                titulo = titulo if m["pie"] else v
+            else:
+                pila[-1][0] = v
+                res.update(dict.fromkeys(pila[-1][1], v))
+                pila[-1][1].clear()
+    return res
+
+
 def api_completions():
     cites, info = [], {}
     tesis = es_tesis()
@@ -528,18 +566,20 @@ def api_completions():
         for tipo, clave in RE_BIB.findall(texto):
             if tipo.lower() not in ("comment", "string", "preamble"):
                 cites.append(clave)
-    labels = set()
+    labels = {}
     excl = {"build", "tools", ".git"}
     for f in ROOT.rglob("*.tex"):
         rel = f.relative_to(ROOT).parts
         if rel[0] in excl:
             continue
         try:
-            labels.update(RE_LABEL.findall(strip_comments(decode(f.read_bytes()))))
+            for k, v in describir_etiquetas(decode(f.read_bytes())).items():
+                labels[k] = v or labels.get(k, "")
         except OSError:
             pass
     todo = "" if tesis else "\n".join(_leer(rel) for rel, _ in fuentes(".tex"))
     return {"cites": sorted(set(cites)), "citas_info": {c: info.get(c, "") for c in cites}, "labels": sorted(labels),
+            "labels_info": labels,
             "macros": extraer_macros(_leer("config/macros.tex") if tesis else todo),
             "siglas": extraer_siglas(_leer("glosario/siglas.tex") if tesis else todo)}
 
@@ -548,6 +588,7 @@ def api_completions():
 MAX_BUSQUEDA = 500
 MAX_SEG_RE = 3            # incluye arrancar el proceso
 MAX_LINEA = 200
+MAX_TROZO, ANTES_TROZO = 120, 40   # trozo de linea que se envia de cada resultado de la busqueda
 EXCL_TEX = {"build", "tools", ".git"}
 
 
@@ -563,13 +604,16 @@ def tex_proyecto():
 
 
 def buscar_en_texto(texto, patron, rel, res, limite=MAX_BUSQUEDA):
-    """Anade a res los resultados {fichero, linea, col, len, texto} de un texto. Col 1-based."""
+    """Anade a res los resultados {fichero, linea, col, len, texto, desde, recortado} de un texto. Col 1-based;
+    texto es el trozo de la linea que empieza en «desde» (0-based)."""
     for n, linea in enumerate(texto.split("\n"), 1):
         for m in patron.finditer(linea):
             if m.end() == m.start():
                 continue
-            res.append({"fichero": rel, "linea": n, "col": m.start() + 1,
-                        "len": m.end() - m.start(), "texto": linea[:MAX_LINEA]})
+            desde = max(0, m.start() - ANTES_TROZO) if len(linea) > MAX_TROZO else 0
+            res.append({"fichero": rel, "linea": n, "col": m.start() + 1, "len": m.end() - m.start(),
+                        "texto": linea[desde:desde + MAX_TROZO], "desde": desde,
+                        "recortado": desde + MAX_TROZO < len(linea)})
             if len(res) >= limite:
                 return True
     return False

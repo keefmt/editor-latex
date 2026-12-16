@@ -163,6 +163,132 @@ def test_dos_compilaciones_a_la_vez_no(raiz):
     t.soltar(True)
 
 
+# ------------------------------------------------------------ solo los pasos necesarios
+class Documento:
+    """LaTeX, biber y makeglossaries de mentira: escriben los mismos auxiliares que los de verdad."""
+    def __init__(self, raiz, monkeypatch):
+        self.raiz, self.b = raiz, raiz / "build"
+        self.citas, self.siglas, self.titulos, self.dia = ["uno"], ["ph:3"], ["Intro"], "2026-12-16"
+        self.avisos_biber, self.pasos, self.leido = "WARN - falta el año de uno\n", [], None
+        (raiz / "bib" / "tesis.bib").write_text("@book{uno}", encoding="utf-8")
+        monkeypatch.setattr(build, "lualatex", self.lualatex)
+        monkeypatch.setattr(build, "run", self.run)
+
+    def leer(self, nombre):
+        p = self.b / nombre
+        return p.read_text(encoding="utf-8") if p.exists() else ""
+
+    def poner(self, ext, texto):
+        (self.b / f"main.{ext}").write_text(texto, encoding="utf-8")
+
+    def lualatex(self, only=None, sin_imagenes=False):
+        self.pasos.append("latex")
+        self.leido = [self.leer(f"main.{e}") for e in ("toc", "bbl", "acr")]
+        bbl = self.leer("main.bbl")
+        self.poner("log", "".join(f"LaTeX Warning: Citation '{c}' on page 1 undefined on input line 1.\n"
+                                  for c in self.citas if f"[{c}]" not in bbl)
+                   + "Output written on main.pdf (5 pages, 1 bytes).\n")
+        self.poner("aux", "\\@newglossary{acronym}{alg}{acr}{acn}\n\\@istfilename{main.ist}\n" + "\n".join(self.titulos))
+        self.poner("toc", "\n".join(self.titulos))
+        self.poner("bcf", '<bcf:datasource type="file" datatype="bibtex" glob="false">bib/tesis.bib</bcf:datasource>\n'
+                   + "\n".join(self.citas))
+        self.poner("ist", f"% for document 'main' on {self.dia}\nactual '?'\n")
+        self.poner("acn", "\n".join(self.siglas))
+        (self.b / "main.pdf").write_bytes(PDF + FIN)
+        return 0, ""
+
+    def run(self, cmd, label, cwd=None):
+        self.pasos.append(label)
+        if label == "biber":
+            bib = (self.raiz / "bib" / "tesis.bib").read_text(encoding="utf-8")
+            self.poner("bbl", bib + "".join(f"[{c}]" for c in self.citas if c in bib))
+            return 0, self.avisos_biber
+        self.poner("acr", "ordenado " + self.leer("main.acn"))
+        return 0, ""
+
+    def compilar(self, **k):
+        self.pasos.clear()
+        s = build.build(4, **k)
+        assert s["ok"]
+        assert self.leido == [self.leer(f"main.{e}") for e in ("toc", "bbl", "acr")]   # el PDF no sale atrasado
+        return s
+
+
+TODO = ["latex", "biber", "makeglossaries-lite", "latex"]
+
+
+@pytest.fixture
+def doc(raiz, monkeypatch):
+    d = Documento(raiz, monkeypatch)
+    assert d.compilar()["avisos"] == ["WARN - falta el año de uno"] and d.pasos == TODO
+    return d
+
+
+def test_si_solo_cambia_el_texto_basta_una_pasada(doc):
+    s = doc.compilar()
+    assert doc.pasos == ["latex"]
+    assert s["avisos"] == ["WARN - falta el año de uno"]   # biber no se repite, su aviso sigue
+    doc.dia = "2026-12-17"                                  # la fecha del .ist no es un cambio
+    doc.compilar()
+    assert doc.pasos == ["latex"]
+
+
+@pytest.mark.parametrize("cambio,pasos", [
+    (lambda d: (d.raiz / "bib" / "tesis.bib").write_text("@book{uno, title={Otro}}"), ["latex", "biber", "latex"]),
+    (lambda d: d.siglas.append("npk:4"), ["latex", "makeglossaries-lite", "latex"]),
+    (lambda d: d.titulos.append("Nueva"), ["latex", "latex"]),
+    (lambda d: (d.b / "main.bbl").unlink(), ["latex", "biber", "latex"]),
+    (lambda d: (d.b / "main.acr").write_text("roto"), ["latex", "makeglossaries-lite", "latex"]),
+    (lambda d: (d.b / "main.pasos.json").write_text("{roto"), ["latex", "biber", "makeglossaries-lite"])])
+def test_cada_cambio_repite_solo_lo_suyo(doc, cambio, pasos):
+    cambio(doc)
+    doc.compilar()
+    assert doc.pasos == pasos
+    doc.compilar()
+    assert doc.pasos == ["latex"]
+
+
+def test_cita_nueva_repite_biber(doc):
+    (doc.raiz / "bib" / "tesis.bib").write_text("@book{uno}@book{dos}", encoding="utf-8")
+    doc.citas.append("dos")
+    assert doc.compilar()["citas_indefinidas"] == [] and doc.pasos == ["latex", "biber", "latex"]
+
+
+def test_una_cita_que_no_existe_no_repite_hasta_el_limite(doc):
+    doc.citas.append("falta")
+    assert doc.compilar()["citas_indefinidas"] == ["falta"]
+    assert doc.pasos == ["latex", "biber"]
+    assert doc.compilar()["citas_indefinidas"] == ["falta"] and doc.pasos == ["latex"]
+
+
+def test_bib_que_no_se_encuentra_repite_biber(doc):
+    (doc.raiz / "bib" / "tesis.bib").rename(doc.raiz / "bib" / "otra.bib")
+    original = doc.run
+    build.run = lambda cmd, label, cwd=None: (doc.pasos.append(label), (0, ""))[1] if label == "biber" else original(cmd, label)
+    doc.compilar()
+    doc.compilar()
+    assert doc.pasos == ["latex", "biber"]
+
+
+def test_bib_guardado_mientras_corre_biber_se_vuelve_a_leer(doc):
+    bib, original = doc.raiz / "bib" / "tesis.bib", doc.run
+    doc.citas.append("dos")
+
+    def biber_lento(cmd, label, cwd=None):
+        r = original(cmd, label)
+        if label == "biber":
+            bib.write_text("@book{uno}@book{dos}", encoding="utf-8")   # se guarda cuando biber ya lo habia leido
+        return r
+    build.run = biber_lento
+    assert doc.compilar()["citas_indefinidas"] == ["dos"]
+    assert doc.compilar()["citas_indefinidas"] == [] and "biber" in doc.pasos
+
+
+def test_de_cero_lo_hace_todo(doc):
+    doc.compilar(fresh=True)
+    assert doc.pasos == TODO
+
+
 # ------------------------------------------------------------ servidor
 def test_ubicar_citas(raiz):
     (raiz / "capitulos" / "01.tex").write_text(

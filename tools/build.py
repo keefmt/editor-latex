@@ -9,6 +9,7 @@ build/ultimo_ok.pdf es siempre el ultimo PDF completo: un error no lo toca.
 --fresh borra antes los auxiliares (conserva ultimo_ok.*); --clean borra todo build/.
 """
 import argparse
+import hashlib
 import os
 import json
 import re
@@ -322,6 +323,70 @@ def borrar_auxiliares():
             pass
 
 
+# ------------------------------------------------------------ que pasos hacen falta
+# Lo que LaTeX escribe pero no vuelve a leer. biber y makeglossaries llevan su propia cuenta en PASOS
+NO_LEE = {".log", ".pdf", ".gz", ".blg", ".alg", ".glg", ".ilg", ".ist", ".bcf", ".acn", ".glo", ".json"}
+PASOS = f"{JOB}.pasos.json"
+
+
+def huella(p):
+    """Los comentarios de un .ist no cuentan: llevan la fecha del dia. None si no se puede leer."""
+    try:
+        datos = p.read_bytes()
+    except OSError:
+        return None
+    if p.suffix == ".ist":
+        datos = b"\n".join(x for x in datos.splitlines() if not x.startswith(b"%"))
+    return hashlib.sha256(datos).hexdigest()
+
+
+def huellas_latex():
+    """Si una pasada los deja como estaban, repetirla daria el mismo PDF."""
+    return {str(p): huella(p) for p in BUILD.rglob("*")
+            if p.is_file() and p.suffix not in NO_LEE and p.name != MARCA}
+
+
+def huellas_biber():
+    """-> (entradas, salidas)."""
+    try:
+        bcf = (BUILD / f"{JOB}.bcf").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        bcf = ""
+    bibs = [ROOT / b for b in re.findall(r"<bcf:datasource[^>]*>([^<]+)</bcf:datasource>", bcf)]
+    return [huella(p) for p in (BUILD / f"{JOB}.bcf", *bibs)], [huella(BUILD / f"{JOB}.bbl")]
+
+
+def huellas_glosarios():
+    """-> (entradas, salidas). El .aux dice que ficheros usa cada glosario."""
+    aux = leer_aux()
+    tipos = re.findall(r"^\\@newglossary\{[^}]*\}\{[^}]*\}\{([^}]*)\}\{([^}]*)\}", aux, re.M)
+    orden = re.findall(r"^\\@(?:istfilename|glsorder)\{.*", aux, re.M)
+    return ([huella(BUILD / f"{JOB}.ist"), *orden] + [huella(BUILD / f"{JOB}.{e}") for _, e in tipos],
+            [huella(BUILD / f"{JOB}.{s}") for s, _ in tipos])
+
+
+def leer_pasos():
+    try:
+        d = json.loads((BUILD / PASOS).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def ya_hecho(paso, huellas):
+    """El paso acabo bien con estas mismas entradas y su resultado sigue intacto. Ante la duda, no."""
+    previo = leer_pasos().get(paso)
+    entradas, salidas = huellas
+    return (isinstance(previo, dict) and None not in entradas and any(salidas)
+            and [previo.get("entradas"), previo.get("salidas")] == [entradas, salidas])
+
+
+def anotar_paso(paso, huellas, avisos=()):
+    d = leer_pasos()
+    d[paso] = {"entradas": huellas[0], "salidas": huellas[1], "avisos": list(avisos)}
+    (BUILD / PASOS).write_text(json.dumps(d), encoding="utf-8")
+
+
 class Turno:
     """Una sola compilacion a la vez, y memoria de si la anterior acabo bien.
 
@@ -427,6 +492,7 @@ def compilar(max_passes, only, sin_imagenes=False):
             (BUILD / (JOB + ext)).unlink()
         except OSError:
             pass
+    antes = huellas_latex()
     rc, out = lualatex(only, sin_imagenes)
     if rc != 0:
         return finish(propio(out) if rc == -1 else [])
@@ -437,23 +503,33 @@ def compilar(max_passes, only, sin_imagenes=False):
         need = False
         if not ran_biber and (BUILD / f"{JOB}.bcf").exists():
             ran_biber = need = True
-            rc, out = run(["biber", "--input-directory", "build", "--output-directory", "build", JOB], "biber")
-            if rc != 0:
-                return finish(propio(out) if rc == -1 else errores_biber(out))
-            extra += [l.strip() for l in out.splitlines() if "WARN" in l]
+            huellas = huellas_biber()   # antes de biber: si el .bib se guarda mientras corre, se repetira
+            if ya_hecho("biber", huellas):
+                extra += leer_pasos()["biber"]["avisos"]
+            else:
+                rc, out = run(["biber", "--input-directory", "build", "--output-directory", "build", JOB], "biber")
+                if rc != 0:
+                    return finish(propio(out) if rc == -1 else errores_biber(out))
+                avisos = [l.strip() for l in out.splitlines() if "WARN" in l]
+                anotar_paso("biber", (huellas[0], huellas_biber()[1]), avisos)
+                extra += avisos
         elif not ran_biber and "\\bibdata" in leer_aux():
             ran_biber = need = True
             extra += bibtex()
         if not ran_gloss and any(has_content(BUILD / f"{JOB}{e}") for e in (".glo", ".acn")):
             ran_gloss = need = True
-            rc, out = run(["makeglossaries-lite", JOB], "makeglossaries-lite", cwd=BUILD)
-            if rc != 0:
-                return finish(propio(out if rc == -1 else "makeglossaries-lite falló: " + out.strip()[-500:]))
+            if not ya_hecho("glosarios", huellas_glosarios()):
+                rc, out = run(["makeglossaries-lite", JOB], "makeglossaries-lite", cwd=BUILD)
+                if rc != 0:
+                    return finish(propio(out if rc == -1 else "makeglossaries-lite falló: " + out.strip()[-500:]))
+                anotar_paso("glosarios", huellas_glosarios())
         log = read_log()
         rerun = bool(re.search(r"Rerun to get|Please rerun|rerun LaTeX", log)) \
             or "undefined" in log and re.search(r"(Citation|Reference) `", log) is not None
-        if passes >= max_passes or not (need or rerun):
+        ahora = huellas_latex()
+        if passes >= max_passes or not (need or rerun) or ahora == antes:
             break
+        antes = ahora
         rc, out = lualatex(only, sin_imagenes)
         passes += 1
         if rc != 0:

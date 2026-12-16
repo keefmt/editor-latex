@@ -116,3 +116,20 @@ def test_wordcount_solo_capitulos_apendices_frontmatter(raiz):
     (raiz / "otro.tex").write_text("no cuenta mas palabras\n", encoding="utf-8")
     r = server.api_wordcount()
     assert r == {"palabras": 6, "ficheros": 3}
+
+
+def test_buscar_envia_el_trozo_donde_esta_la_palabra():
+    import re
+    res = []
+    larga = "a" * 600 + "PALABRA" + "b" * 300
+    server.buscar_en_texto(larga + "\n" + "x PALABRA\n" + "c" * 10 + "PALABRA" + "d" * 200, re.compile("PALABRA"), "a.tex", res)
+    for r, linea in zip(res, (larga, "x PALABRA", "c" * 10 + "PALABRA" + "d" * 200)):
+        i = r["col"] - 1 - r["desde"]
+        assert r["texto"][i:i + r["len"]] == "PALABRA" and len(r["texto"]) <= 120
+        assert linea[r["desde"]:].startswith(r["texto"]) and r["recortado"] == (r["desde"] + len(r["texto"]) < len(linea))
+    assert [r["desde"] for r in res] == [560, 0, 0]
+
+
+def test_los_pendientes_siguen_llegando_a_200_caracteres(raiz):
+    (raiz / "capitulos" / "01_intro.tex").write_text("\\todo{" + "a" * 300 + "}\n", encoding="utf-8")
+    assert "a" * 190 in str(server.api_todos())

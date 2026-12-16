@@ -1,8 +1,9 @@
 /* Autocompletado de comandos LaTeX para el editor de la tesis.
  *
- * Expone window.TesisAutocomplete = { instalar(cm, getDatos) }.
+ * Expone window.TesisAutocomplete = { instalar(cm, getDatos), paradas(cm, desde, hasta, saltarYa) }.
  * getDatos() devuelve el objeto de /api/completions:
- *   { cites:[str], citas_info:{clave: 'Autor (año). Título'}, labels:[str], macros:[{nombre,nargs}], siglas:[{clave,corta,larga}] }
+ *   { cites:[str], citas_info:{clave: 'Autor (año). Título'}, labels:[str],
+ *     labels_info:{etiqueta: 'pie o título'}, macros:[{nombre,nargs}], siglas:[{clave,corta,larga}] }
  *
  * Clases CSS del popup (además de las de show-hint: .CodeMirror-hints, .CodeMirror-hint,
  * .CodeMirror-hint-active):
@@ -163,6 +164,44 @@
       line: from.line + ls.length - 1,
       ch: ls.length === 1 ? from.ch + antes.length : ls[ls.length - 1].length,
     });
+    if (tpl.startsWith('\\begin{') || tpl.includes('\\end{')) paradas(cm, from, cm.posFromIndex(cm.indexFromPos(from) + texto.length));
+  }
+
+  // Tras insertar un entorno, Tab pasa por su pie y su etiqueta (solo lo que va después de «fig:»).
+  // Vuelve a ser el Tab de siempre al acabar, al salir de lo insertado o al cambiar de fichero.
+  function paradas(cm, desde, hasta, saltarYa) {
+    const base = cm.indexFromPos(desde), cur = cm.indexFromPos(cm.getCursor());
+    const marcar = (a, b) => cm.markText(cm.posFromIndex(a), cm.posFromIndex(b), { inclusiveLeft: true, inclusiveRight: true, clearWhenEmpty: false });
+    const huecos = [];
+    for (const m of cm.getRange(desde, hasta).matchAll(/(\\caption\{|\\label\{(?:[^{}:]*:)?)([^{}]*)\}/g)) {
+      const a = base + m.index + m[1].length;
+      if (saltarYa || a > cur) huecos.push(marcar(a, a + m[2].length));
+    }
+    if (!huecos.length) return false;
+    const zona = marcar(base, cm.indexFromPos(hasta));
+    const fin = () => {
+      [zona, ...huecos].forEach((x) => x.clear());
+      cm.removeKeyMap(teclas); cm.off('cursorActivity', mirar); cm.off('swapDoc', fin);
+    };
+    const saltar = () => {
+      // los huecos que quedan por encima del cursor ya no se visitan
+      const atras = (h) => { const r = h.find(); return !saltarYa && r && CodeMirror.cmpPos(r.to, cm.getCursor()) < 0; };
+      while (huecos.length && atras(huecos[0])) huecos.shift().clear();
+      const r = huecos.length && huecos[0].find();
+      if (!r) { fin(); return CodeMirror.Pass; }
+      huecos.shift().clear();
+      cm.setSelection(r.from, r.to);
+      if (!huecos.length) fin();
+      return undefined;
+    };
+    const teclas = { Tab: () => (cm.state.completionActive ? CodeMirror.Pass : saltar()) };
+    const mirar = () => {
+      const z = zona.find(), c = cm.getCursor();
+      if (!z || CodeMirror.cmpPos(c, z.from) < 0 || CodeMirror.cmpPos(c, z.to) > 0) fin();
+    };
+    cm.addKeyMap(teclas); cm.on('cursorActivity', mirar); cm.on('swapDoc', fin);
+    if (saltarYa) saltar();
+    return true;
   }
 
   function renderPlantilla(el, tpl, desc, clase) {
@@ -246,7 +285,9 @@
       filas = filtrar(datos.cites || [], c.prefijo, (k) => k, (k) => k + ' ' + (info[k] || ''))
         .map((k) => ({ clave: k, desc: info[k] || '' }));
     } else {
-      filas = filtrar(datos.labels || [], c.prefijo, (k) => k).map((k) => ({ clave: k, desc: '' }));
+      const info = datos.labels_info || {};   // se puede buscar por la etiqueta o por su pie o título
+      filas = filtrar(datos.labels || [], c.prefijo, (k) => k, (k) => k + ' ' + (info[k] || ''))
+        .map((k) => ({ clave: k, desc: info[k] || '' }));
     }
     if (!filas.length) return null;
     return {
@@ -332,5 +373,5 @@
   let reabrirEnArgumento = () => {};
 
   // Expuesto para pruebas
-  (typeof window !== 'undefined' ? window : globalThis).TesisAutocomplete = { instalar, _interno: { filtrar, sinBarra, CMDS, ENTORNOS, CONTEXTOS } };
+  (typeof window !== 'undefined' ? window : globalThis).TesisAutocomplete = { instalar, paradas, _interno: { filtrar, sinBarra, CMDS, ENTORNOS, CONTEXTOS } };
 })();

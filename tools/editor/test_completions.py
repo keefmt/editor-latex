@@ -49,3 +49,31 @@ def test_api_completions_usa_ficheros_temporales(tmp_path, monkeypatch):
     assert r["cites"] == ["uno2020"] and r["labels"] == ["sec:uno"]
     assert r["macros"] == [{"nombre": "\\a", "nargs": 1}]
     assert r["siglas"][0]["clave"] == "k"
+
+
+def test_cada_etiqueta_lleva_su_pie_o_su_titulo():
+    t = (r"\chapter[Corto]{El \emph{huerto} en \gls{ph}}\label{ch:huerto}" "\n"
+         r"\section{Suelo}" "\n" r"\label{sec:suelo}" "\n"
+         r"\begin{figure}[htbp]" "\n" r"\includegraphics{a}" "\n"
+         r"\caption[Corta]{Rendimiento \textbf{medio} en 5\,\% \parencite{garcia2020}}\label{fig:a}" "\n" r"\end{figure}" "\n"
+         r"\begin{table}" "\n" r"\label{tab:antes}\caption{Riego por" "\n" r"parcela}" "\n" r"\end{table}" "\n"
+         r"\begin{equation}" "\n" r"x=1\label{eq:x}" "\n" r"\end{equation}" "\n"
+         r"\begin{figure}\begin{subfigure}{3cm}\caption{Norte}\label{fig:n}\end{subfigure}" "\n"
+         r"\begin{subfigure}{3cm}\caption{Sur}\label{fig:s}\end{subfigure}" "\n" r"\caption{Parcelas}\label{fig:todas}\end{figure}" "\n"
+         r"\begin{figure}\caption{}\label{fig:vacia}\end{figure}" "\n"
+         r"% \section{Falsa}\label{sec:falsa}" "\n" r"\paragraph{Nota} Texto.\label{par:nota}")
+    r = server.describir_etiquetas(t)
+    assert r == {"ch:huerto": "El huerto en ph", "sec:suelo": "Suelo", "fig:a": "Rendimiento medio en 5 %",
+                 "tab:antes": "Riego por parcela", "eq:x": "", "fig:n": "Norte", "fig:s": "Sur",
+                 "fig:todas": "Parcelas", "fig:vacia": "", "par:nota": "Nota"}
+
+
+def test_etiquetas_con_latex_a_medias_no_fallan():
+    for t in (r"\section{Sin cerrar \label{a}", r"\end{figure}\label{a}", r"\begin{figure}\caption{x\label{a}", r"\label{a}"):
+        assert list(server.describir_etiquetas(t)) == ["a"]
+
+
+def test_titulo_dentro_de_un_entorno_envolvente():
+    t = (r"\begin{appendices}\section{Datos}\label{sec:d}\begin{figure}\caption{}\label{fig:v}\end{figure}"
+         r"\section{Otros}\label{sec:o}\end{appendices}")
+    assert server.describir_etiquetas(t) == {"sec:d": "Datos", "fig:v": "", "sec:o": "Otros"}

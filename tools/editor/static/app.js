@@ -1264,9 +1264,11 @@
       mensaje('No se ha insertado: abre un fichero editable. Lo tienes en «Figuras y tablas».', true);
       return;
     }
+    const desde = cm.getCursor('from');
     cm.replaceSelection(snippet);
+    const alPie = window.TesisAutocomplete.paradas(cm, desde, cm.getCursor(), true);
     cm.focus();
-    mensaje('Insertado.');
+    mensaje(alPie ? 'Insertado. Escribe el pie; con Tab pasas a la etiqueta.' : 'Insertado.');
   }
 
   // En la tesis, el capítulo abierto viene ya escrito
@@ -1829,19 +1831,26 @@
     const clave = { arbol: 'editor_w_arbol', panel: 'editor_w_panel' };
     const lee = (k, def) => { try { const v = parseInt(localStorage.getItem(clave[k]), 10); return v > 0 ? v : def; } catch (e) { return def; } };
     // ancho: lo que quiere el usuario (se guarda); real: lo aplicado, recortado a la ventana
-    const ancho = { arbol: lee('arbol', 260), panel: lee('panel', 480) };
-    const real = { arbol: ancho.arbol, panel: ancho.panel };
+    // panel 0: sin elegir. Se queda con lo que no usa el renglón, entre PANEL_DEF y PANEL_MAX
+    const PANEL_DEF = 480, PANEL_MAX = 900, MARGENES = 100;   // números de línea, barra de desplazamiento y aire
+    const ancho = { arbol: lee('arbol', 260), panel: lee('panel', 0) };
+    if (ancho.panel === PANEL_DEF) ancho.panel = 0;   // antes se guardaba también sin haberlo movido
+    const real = { arbol: ancho.arbol, panel: ancho.panel || PANEL_DEF };
+    const panelLibre = (sitio) => {
+      const renglon = parseFloat(getComputedStyle(cm.getWrapperElement().querySelector('.CodeMirror-sizer')).maxWidth);
+      return EDI.ancho === 'completo' ? PANEL_DEF : Math.max(PANEL_DEF, Math.min(PANEL_MAX, Math.floor(sitio - renglon - MARGENES)));
+    };
     const aplicar = () => {
       const total = vista.clientWidth || window.innerWidth;
       const oculA = ocultoLado('arbol'), oculP = ocultoLado('panel');   // un panel plegado cuenta 0; `ancho` no cambia
       // el centro nunca baja de MIN_CENTRO
       real.arbol = oculA ? 0 : Math.max(MIN.arbol, Math.min(ancho.arbol, total - MIN_CENTRO - (oculP ? 0 : MIN.panel) - 10));
-      real.panel = oculP ? 0 : Math.max(MIN.panel, Math.min(ancho.panel, total - MIN_CENTRO - real.arbol - 10));
+      real.panel = oculP ? 0 : Math.max(MIN.panel, Math.min(ancho.panel || panelLibre(total - real.arbol - 40), total - MIN_CENTRO - real.arbol - 10));
       vista.style.setProperty('--w-arbol', real.arbol + 'px');
       vista.style.setProperty('--w-panel', real.panel + 'px');
       cm.refresh();
     };
-    const guarda = () => { try { localStorage.setItem(clave.arbol, ancho.arbol); localStorage.setItem(clave.panel, ancho.panel); } catch (e) { /* nada */ } };
+    const guarda = () => { try { localStorage.setItem(clave.arbol, ancho.arbol); if (ancho.panel) localStorage.setItem(clave.panel, ancho.panel); } catch (e) { /* nada */ } };
     aplicar();
     PLEG.aplicar = aplicar;
     window.addEventListener('resize', aplicar);
@@ -2289,9 +2298,9 @@
       for (const it of items) {
         const lead = it.texto.length - it.texto.replace(/^\s+/, '').length;
         const txt = it.texto.slice(lead);
-        const a = it.col - 1 - lead, b = a + it.len;
-        const cuerpo = a >= 0 && b <= txt.length
-          ? [txt.slice(0, a), el('mark', { text: txt.slice(a, b) }), txt.slice(b)]
+        const a = it.col - 1 - it.desde - lead, b = a + it.len;
+        const cuerpo = a >= 0 && a < txt.length
+          ? [(it.desde ? '…' : '') + txt.slice(0, a), el('mark', { text: txt.slice(a, b) }), txt.slice(b) + (it.recortado ? '…' : '')]
           : [txt];
         det.append(filaNav('', () => { openFile(it.fichero, it.linea, { col: it.col, len: it.len }); },
           el('span', { class: 'nav-n', text: String(it.linea) }), el('span', null, ...cuerpo)));
@@ -2332,7 +2341,7 @@
     const st = document.documentElement.style;
     st.setProperty('--letra-editor', EDI.letra + 'px');
     st.setProperty('--ancho-texto', EDI.ancho === 'completo' ? '100%' : EDI.ancho + 'ch');
-    if (conservar) conservandoCursor(() => cm.refresh()); else cm.refresh();
+    if (conservar) conservandoCursor(() => PLEG.aplicar()); else PLEG.aplicar();   // el panel depende del ancho del renglón
   }
   function ponerLetra(n) {
     if (n < LETRA.min) { mensaje('Letra al mínimo (' + LETRA.min + ' px)'); return; }
