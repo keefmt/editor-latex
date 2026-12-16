@@ -1,39 +1,47 @@
 # Editor LaTeX local
 
-Aplicación local para escribir documentos LaTeX, al estilo de Overleaf pero sin conexión. Un servidor en Python (solo biblioteca estándar) atiende en `127.0.0.1` y la interfaz se abre en el navegador.
+Aplicación para escribir documentos LaTeX en tu propio equipo, con el estilo de Overleaf: los ficheros a la izquierda, el editor en el centro y el PDF a la derecha. Funciona sin conexión y los documentos no salen del ordenador.
 
-## Requisitos
+Nació para escribir una tesis doctoral, pero sirve para cualquier documento LaTeX: artículos, informes o libros.
 
-- Windows y Python 3.13.
-- Una distribución LaTeX con LuaLaTeX y biber (probado con MiKTeX).
-- Opcionales: git (versiones), pandoc 3.11 (exportar a Word), openpyxl (tablas desde `.xlsx`) y SumatraPDF. La ruta de SumatraPDF está fijada en la variable `SUMATRA` de `tools\build.py` y `tools\editor\server.py`, y hay que adaptarla a cada equipo.
+## Qué ofrece
 
-## Uso
+- **Escritura:** varios ficheros en pestañas, autoguardado, búsqueda y reemplazo, plegado, y autocompletado de comandos, citas, etiquetas y siglas.
+- **Compilación:** errores que llevan a su línea, compilación de un solo capítulo y compilación rápida sin imágenes.
+- **PDF integrado:** doble clic en el PDF para ir al código, y Ctrl+J para el camino contrario.
+- **Protección del texto:** historial por fichero con comparación y restauración, copias automáticas y commits locales de git. La aplicación nunca hace `git push`.
+- **Tablas y figuras:** tablas desde CSV o Excel, figuras desde un script de Python e importación de PNG.
+- **Exportación:** a Word y a ZIP.
+
+## Inicio rápido
+
+Necesitas Windows, Python 3 y MiKTeX. La lista completa está en la [guía de instalación](docs/INSTALACION.md).
 
 ```powershell
+git clone https://github.com/keefmt/editor-latex.git
+cd editor-latex
 py tools\editor.py
 ```
 
-Admite `--port 8765` y `--no-browser`. Al arrancar muestra los proyectos: abrir una carpeta con un documento LaTeX o crear uno con una plantilla. Los proyectos nuevos se guardan en la carpeta `proyectos`, junto a la de este repositorio.
+Se abrirá el navegador con la pantalla de proyectos. Escribe un nombre, deja la plantilla «Documento básico» y pulsa **Crear proyecto**. Dentro, pulsa **Compilar** para ver el PDF.
 
-La primera vez aparece esta misma carpeta en la lista de recientes. No es un documento y se puede quitar de la lista.
+El repositorio es privado: para clonarlo hace falta una cuenta de GitHub con acceso.
 
-## Qué hace
+## Documentación
 
-- Editor con pestañas, autoguardado, autocompletado, búsqueda y plegado.
-- Compilación con errores clicables y visor de PDF con salto entre el código y la página.
-- Historial por fichero, con comparación y restauración, y commits locales. Nunca hace push.
-- Crear y renombrar capítulos, tablas desde CSV o Excel, figuras desde un script e importación de PNG.
-- Exportación a Word y a ZIP.
+| Documento | Contenido |
+|---|---|
+| [Instalación](docs/INSTALACION.md) | Requisitos, pasos, programas opcionales y problemas frecuentes |
+| [Uso](docs/USO.md) | Proyectos, escritura, compilación, historial, exportación y atajos |
+| [Desarrollo](docs/DESARROLLO.md) | Estructura del código, herramientas de consola, seguridad y tests |
 
-Un proyecto con carpeta `capitulos` se trata como una tesis, con numeración de capítulos y subcarpetas `figuras\capNN\`. En los demás se listan todos los `.tex` y `.bib`.
+## Limitaciones
 
-## Tests
+- Solo se ha probado en Windows 11 con Python 3.13 y MiKTeX 25.12.
+- Es para una sola persona en un solo equipo. No hay edición compartida.
+- Solo hay un proyecto abierto a la vez.
+- Las copias automáticas están en el mismo disco, así que no sustituyen a una copia de seguridad.
 
-```powershell
-py -m pytest tools\editor -q
-```
+## Licencia
 
-## Componentes de terceros
-
-En `tools\editor\static\vendor\` se incluyen CodeMirror 5.65.18 (licencia MIT) y PDF.js 6.5.438 (licencia Apache 2.0, con sus fuentes). Las licencias de PDF.js están en su carpeta.
+Este repositorio no tiene todavía una licencia propia. Los componentes de terceros conservan la suya: CodeMirror 5.65.18 (MIT) y PDF.js 6.5.438 (Apache 2.0), ambos en `tools\editor\static\vendor\`.

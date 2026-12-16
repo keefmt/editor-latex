@@ -1,0 +1,109 @@
+# Desarrollo
+
+[Volver al README](../README.md)
+
+## Cómo funciona
+
+Un servidor en Python, hecho solo con la biblioteca estándar, atiende en `127.0.0.1`. La interfaz es HTML, CSS y JavaScript sin proceso de construcción: se edita y se recarga la página.
+
+```text
+Navegador  <- HTTP local ->  server.py  -> build.py          -> lualatex, biber…
+(app.js)                                -> check_refs.py
+                                        -> csv2booktabs.py
+                                        -> exportar_word.py  -> pandoc
+                                        -> git
+```
+
+Las herramientas se ejecutan como procesos aparte. Si se cierra el servidor durante una compilación, LaTeX también se detiene.
+
+## Estructura
+
+| Ruta | Función |
+|---|---|
+| `tools\editor.py` | Arranque |
+| `tools\build.py` | Compilación y lectura de errores |
+| `tools\check_refs.py` | Citas, etiquetas y siglas inexistentes |
+| `tools\csv2booktabs.py` | Tablas desde CSV o Excel |
+| `tools\exportar_word.py` | Exportación a Word |
+| `tools\trabajo_win.py` | Agrupa procesos en Windows para detenerlos juntos |
+| `tools\editor\server.py` | Servidor y API |
+| `tools\editor\proyectos.py` | Proyectos y plantillas |
+| `tools\editor\capitulos.py` | Crear y renombrar ficheros |
+| `tools\editor\historial.py` | Versiones y comparación |
+| `tools\editor\synctex.py` | Correspondencia entre el PDF y el código |
+| `tools\editor\buscar_re.py` | Búsqueda con expresiones regulares, con límite de tiempo |
+| `tools\editor\plantillas\basico\` | Plantilla «Documento básico» |
+| `tools\editor\static\` | Interfaz: `index.html`, `app.css`, `app.js`, `autocomplete.js` y `visor.mjs` |
+| `tools\editor\static\vendor\` | CodeMirror y PDF.js |
+
+La aplicación crea estos ficheros, que git ignora:
+
+| Ruta | Contenido |
+|---|---|
+| `tools\editor\config.json` | Proyectos recientes, plantillas propias e intérprete para las figuras |
+| `tools\editor\.copias\` | Copias automáticas del historial |
+| `tools\editor\.respaldos\` | Versiones descartadas en un conflicto o una conversión (200 últimas) |
+| `build\`, en cada proyecto | Resultado de la compilación. `ultimo_ok.pdf` es el último PDF completo |
+
+## Herramientas de consola
+
+Todas funcionan sin la interfaz. El proyecto se indica con variables de entorno:
+
+```powershell
+$env:EDITOR_PROYECTO = "C:\LaTeX\proyectos\Informe"
+```
+
+```powershell
+$env:EDITOR_PRINCIPAL = "main.tex"
+```
+
+```powershell
+py tools\build.py
+```
+
+Opciones principales de `build.py`:
+
+| Opción | Efecto |
+|---|---|
+| `--only capitulos/01_introduccion` | Compila solo ese `\include` |
+| `--sin-imagenes` | Recuadros en lugar de imágenes |
+| `--fresh` | Borra los auxiliares antes de compilar |
+| `--clean` | Borra la carpeta `build\` entera |
+| `--json` | Resultado en JSON |
+
+El código de salida es 0 si compila, 1 si hay errores y 2 si ya hay otra compilación en marcha.
+
+Una tabla desde la consola:
+
+```powershell
+py tools\csv2booktabs.py datos.csv -o tabla.tex --label tab:datos
+```
+
+## Seguridad
+
+- El servidor solo escucha en `127.0.0.1` y genera un token nuevo en cada arranque.
+- Se comprueban las cabeceras `Host` y `Origin`, para que otra página web no pueda usar la API.
+- Las rutas se limitan al proyecto abierto, y `.git` no es accesible.
+- Cada petición indica su proyecto. Una pestaña de un proyecto anterior se rechaza con un 412 y no escribe nada.
+- La aplicación no usa servicios externos.
+
+Compilar un documento o ejecutar un script de figura es ejecutar código. Abre solo proyectos y scripts de confianza.
+
+## Tests
+
+```powershell
+py -m pip install pytest
+```
+
+```powershell
+py -m pytest tools\editor -q
+```
+
+Los tests necesitan Git. Cubren el servidor y las herramientas, pero no la interfaz, que hay que probar en el navegador. Dos se omiten si la aplicación no está dentro de una tesis, es decir, junto a una carpeta `capitulos`.
+
+## Al modificar el código
+
+- Los cambios en ficheros `.py` exigen reiniciar la aplicación. Para los de `static\` basta con recargar la página.
+- Prueba sobre una copia del documento: la aplicación guarda sola.
+- La lista de palabras que no cuentan está en dos sitios, `contar()` en `server.py` y `contarPalabras()` en `app.js`, y deben coincidir.
+- `build.py` nunca modifica el documento principal. Las opciones de compilación se pasan en la línea de órdenes.
