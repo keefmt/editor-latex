@@ -41,6 +41,7 @@ from build import copiar, pdf_completo  # noqa: E402
 from trabajo_win import Trabajo  # noqa: E402
 import capitulos  # noqa: E402
 import historial  # noqa: E402
+import motor  # noqa: E402
 import proyectos  # noqa: E402
 import synctex  # noqa: E402
 
@@ -1166,6 +1167,22 @@ def api_renombrar(b):
     return {"path": nuevo, "cambiados": cambiados}
 
 
+ULTIMO_MOTOR = None   # (proyecto, cambios) del ultimo cambio de motor, para deshacerlo si no compila
+
+
+def api_motor(b):
+    """{motor} cambia el motor del documento; {deshacer: true} devuelve los ficheros a como estaban."""
+    global ULTIMO_MOTOR
+    if b.get("deshacer") is True:
+        raiz, cambios = ULTIMO_MOTOR or (None, [])
+        ULTIMO_MOTOR = None
+        hechos = _estructura(lambda: motor.deshacer(ROOT, cambios, _escribir_con_copia)) if raiz == ROOT else []
+        return {"cambiados": hechos}
+    cambios = _estructura(lambda: motor.cambiar(ROOT, PRINCIPAL, b.get("motor"), tex_proyecto(), _escribir_con_copia))
+    ULTIMO_MOTOR = (ROOT, cambios)
+    return {"motor": b["motor"], "cambiados": [r for r, *_ in cambios]}
+
+
 def zip_proyecto():
     """Fuentes del proyecto, sin build/, historial ni la app."""
     try:
@@ -1715,6 +1732,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/copia": lambda: api_copia(b),
                 "/api/fichero_nuevo": lambda: api_fichero_nuevo(b),
                 "/api/renombrar": lambda: api_renombrar(b),
+                "/api/motor": lambda: api_motor(b),
                 "/api/build": lambda: api_build(b),
                 "/api/build_cancel": api_build_cancel,
                 "/api/word": api_word,

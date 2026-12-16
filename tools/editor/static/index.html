@@ -55,6 +55,7 @@
     <symbol id="i-der" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5"/></symbol>
     <symbol id="i-puntos" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.1" fill="currentColor"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor"/></symbol>
     <symbol id="i-grafica" viewBox="0 0 16 16"><path d="M2.5 2v11.5H14"/><path d="M5 10.5l3-3.5 2 2 3.5-4.5"/></symbol>
+    <symbol id="i-cambio" viewBox="0 0 16 16"><path d="M2.5 5.5h10M10 3l2.5 2.5L10 8M13.5 10.5h-10M6 8L3.5 10.5 6 13"/></symbol>
     <symbol id="i-concentrar" viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></symbol>
   </defs>
 </svg>
@@ -178,6 +179,7 @@
     <div id="barra-compilacion">
       <button id="btn-compilar" class="primario" title="Compilar (Ctrl+Enter)"><svg class="icono"><use href="#i-play"/></svg>Compilar</button>
       <button id="btn-compilar-solo" title="Compilar solo el capítulo abierto (Ctrl+Mayús+Enter)" disabled>Solo este capítulo</button>
+      <button id="btn-motor"><svg class="icono"><use href="#i-cambio"/></svg><span id="motor-txt">LuaLaTeX</span></button>
       <button id="btn-cancelar" class="peligro" hidden>Cancelar</button>
       <span id="build-marcha" class="estado-build"></span>
       <button id="btn-mas" class="solo-icono" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-mas" title="Más acciones" aria-label="Más acciones"><svg class="icono"><use href="#i-puntos"/></svg></button>

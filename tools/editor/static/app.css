@@ -329,7 +329,7 @@ kbd { font: 600 var(--fs-1)/1 var(--font-mono); color: var(--texto); background:
 #barra-compilacion > button { flex: none; }
 /* puede encoger con puntos suspensivos; mientras se compila no se muestra */
 #barra-compilacion > #btn-compilar-solo { flex: 0 1 auto; min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; line-height: calc(var(--h-control) - 2px); }
-#barra-compilacion:has(#btn-cancelar:not([hidden])) > #btn-compilar-solo { display: none; }
+#barra-compilacion:has(#btn-cancelar:not([hidden])) > :is(#btn-compilar-solo, #btn-motor) { display: none; }
 #build-marcha { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #build-marcha:empty { display: none; }
 #btn-mas { position: relative; margin-left: auto; }

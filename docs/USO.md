@@ -52,6 +52,18 @@ Un fichero que no esté en UTF-8 se abre en solo lectura, con un botón para con
 - Los separadores entre paneles se arrastran para cambiar su ancho.
 - Si no hay ningún fichero abierto, el centro muestra una lista de ficheros por los que empezar.
 
+## Cambiar de motor
+
+El botón con el nombre del motor (**LuaLaTeX** o **pdfLaTeX**), junto a «Compilar», cambia de uno a otro. Hace todo el trabajo:
+
+1. Escribe el motor en la primera línea del documento principal.
+2. Al pasar a pdfLaTeX, adapta las fuentes: `fontspec` solo se carga con LuaLaTeX o XeLaTeX, y pdfLaTeX usa `fontenc` y `lmodern`. Así el documento sirve para los dos.
+3. Compila de cero.
+
+Si el documento no compila con el otro motor, vuelve a como estaba y muestra el error. Si usa algo sin equivalente en pdfLaTeX, como `\setmainfont` o `unicode-math`, indica en qué línea y no cambia nada. Antes de modificar un fichero se guarda una copia en su Historial.
+
+La plantilla «Documento básico» ya sirve para los dos. El tipo de letra y los saltos de línea pueden variar un poco entre motores.
+
 ## Compilar
 
 - **Compilar** genera el documento completo. En los proyectos con capítulos, **Solo este capítulo** compila el que tienes abierto.
@@ -73,7 +85,7 @@ El menú «Más acciones» (tres puntos) incluye:
 **Descargar LaTeX**, en la cabecera, guarda los cambios y descarga el proyecto en un ZIP: textos, figuras y bibliografía, sin los ficheros de compilación ni el historial de git. En ventanas estrechas el botón muestra solo el icono.
 
 1. En Overleaf, crea un proyecto con **Upload Project** y elige el ZIP.
-2. En los ajustes del proyecto, pon **Compiler** en el motor que indica la aplicación al descargar. Suele ser LuaLaTeX; con pdfLaTeX, el que Overleaf usa por defecto, el documento puede no compilar.
+2. En los ajustes del proyecto, pon **Compiler** en el motor que indica la aplicación al descargar. Suele ser LuaLaTeX; Overleaf usa pdfLaTeX si no lo cambias.
 3. Si el documento principal no es `main.tex`, elígelo en **Main document**.
 
 En otro editor, descomprime el ZIP y compila el documento principal con ese mismo motor. Es una copia: los cambios hechos fuera no vuelven a la aplicación.

@@ -32,6 +32,7 @@ Las herramientas se ejecutan como procesos aparte. Si se cierra el servidor dura
 | `tools\editor\server.py` | Servidor y API |
 | `tools\editor\proyectos.py` | Proyectos y plantillas |
 | `tools\editor\capitulos.py` | Crear y renombrar ficheros |
+| `tools\editor\motor.py` | Cambio entre LuaLaTeX y pdfLaTeX |
 | `tools\editor\historial.py` | Versiones y comparación |
 | `tools\editor\synctex.py` | Correspondencia entre el PDF y el código |
 | `tools\editor\buscar_re.py` | Búsqueda con expresiones regulares, con límite de tiempo |

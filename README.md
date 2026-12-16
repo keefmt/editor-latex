@@ -104,6 +104,7 @@ Con Ctrl+F y Ctrl+H se busca y se reemplaza en el fichero abierto. Ctrl+K abre u
 ![Un error, señalado en la lista y en el margen](docs/img/errores.png)
 
 - **Errores claros.** Cada error aparece en la lista y en el margen del editor. Púlsalo, o usa F8, para ir a su línea. Las citas y referencias sin resolver se marcan igual.
+- **LuaLaTeX o pdfLaTeX con un botón.** El botón con el nombre del motor, junto a «Compilar», cambia de uno a otro, adapta el documento y lo compila. Si no compila con el otro motor, lo deja como estaba y explica por qué.
 - **Solo este capítulo.** En proyectos con capítulos, compila únicamente el que tienes abierto.
 - **El último PDF no se pierde.** Si la compilación falla, se sigue mostrando el último completo, con su hora.
 - **Cancelar.** Detiene una compilación en marcha.

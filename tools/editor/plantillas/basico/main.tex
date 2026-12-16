@@ -1,6 +1,13 @@
 \documentclass[a4paper,11pt]{scrartcl}
 
-\usepackage{fontspec}
+% Fuentes para cualquier motor: el botón «LuaLaTeX / pdfLaTeX» cambia de uno a otro
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage{lmodern}
+\else
+  \usepackage{fontspec}
+\fi
 \usepackage[spanish,es-tabla]{babel}
 \usepackage{csquotes}
 \usepackage{microtype}

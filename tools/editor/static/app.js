@@ -795,6 +795,7 @@
     $('nombre-proyecto').textContent = state.nombre;
     document.title = state.nombre + ' · Editor LaTeX';
     $('btn-compilar-solo').hidden = !state.tesis;
+    pintarMotor();
     const abiertos = new Set([...cont.querySelectorAll('details[open]')].map((d) => d.dataset.grupo));
     const conocidos = new Set([...cont.querySelectorAll('details')].map((d) => d.dataset.grupo));
     const grupos = new Map();
@@ -897,7 +898,7 @@
     $('btn-compilar-solo').disabled = !(/^(capitulos|apendices)\/.+\.tex$/.test(p));
   }
   function ocupadoBuild(v, cancelable) {
-    ['btn-compilar', 'btn-refs', 'btn-limpiar', 'btn-word', 'chk-sin-img'].forEach((id) => { $(id).disabled = v; });
+    ['btn-compilar', 'btn-motor', 'btn-refs', 'btn-limpiar', 'btn-word', 'chk-sin-img'].forEach((id) => { $(id).disabled = v; });
     $('btn-cancelar').hidden = !(v && cancelable);
     $('btn-cancelar').disabled = false;
     if (v) $('btn-compilar-solo').disabled = true; else actualizarBotonSolo();
@@ -1528,6 +1529,39 @@
     } catch { /* sin lectura: LuaLaTeX */ }
     return 'LuaLaTeX';
   }
+  const otroMotor = (m) => (m === 'pdfLaTeX' ? 'LuaLaTeX' : 'pdfLaTeX');
+  async function pintarMotor() {
+    const m = await motorDelProyecto(), t = 'Se compila con ' + m + '. Pulsa para cambiar a ' + otroMotor(m);
+    $('motor-txt').textContent = m;
+    $('btn-motor').title = t; $('btn-motor').setAttribute('aria-label', t);
+  }
+  // Cambia de motor, adapta el preámbulo y compila de cero. Si no compila, todo vuelve a como estaba
+  async function cambiarMotor() {
+    if (!(await guardarSiSucio())) return;
+    const antes = await motorDelProyecto(), nuevo = otroMotor(antes);
+    ocupadoBuild(true);
+    const r = await api('POST', '/api/motor', { motor: nuevo.toLowerCase() });
+    ocupadoBuild(false);
+    if (!r.ok) { await dialogo('Sigue en ' + antes, el('p', { text: errTxt(r) }), [{ texto: 'Cerrar', valor: 'si', cls: 'primario' }]); return; }
+    await trasEstructura(r.data.cambiados);
+    await pintarMotor();
+    const previo = state.lastBuild;
+    if (await compilar(false, true)) { mensaje('Ahora se compila con ' + nuevo); return; }
+    const fallo = state.lastBuild;
+    if (fallo === previo || fallo.ok) return;   // cancelada o sin resultado: el motor elegido se queda
+    const d = await api('POST', '/api/motor', { deshacer: true });
+    if (!d.ok || !d.data.cambiados.length) { mensaje('No compila con ' + nuevo + '. Pulsa el botón para volver a ' + antes, true); return; }
+    await trasEstructura(d.data.cambiados);
+    await pintarMotor();
+    const bien = await compilar(false, true);
+    const e = (fallo.errores || [])[0];
+    await dialogo('Sigue en ' + antes, el('div', null,
+      el('p', { text: bien ? 'El documento no compila con ' + nuevo + ', así que se ha dejado como estaba.'
+        : 'El documento tiene errores con los dos motores. Corrígelos antes de cambiar.' }),
+      e && el('p', { class: 'ayuda', text: 'Con ' + nuevo + ': ' + (e.fichero ? e.fichero + (e.linea ? ':' + e.linea : '') + ' ' : '') + e.mensaje })),
+    [{ texto: 'Cerrar', valor: 'si', cls: 'primario' }]);
+  }
+  $('btn-motor').addEventListener('click', cambiarMotor);
   $('btn-zip').addEventListener('click', async () => {
     const btn = $('btn-zip');
     let cuerpo;
@@ -1543,7 +1577,7 @@
       const motor = await motorDelProyecto();
       const pasos = [
         'En Overleaf, crea un proyecto con «Upload Project» y elige el ZIP.',
-        'En los ajustes del proyecto, pon «Compiler» en ' + motor + '.' + (motor !== 'pdfLaTeX' ? ' Con pdfLaTeX, el que Overleaf usa por defecto, no compila.' : ''),
+        'En los ajustes del proyecto, pon «Compiler» en ' + motor + '.' + (motor !== 'pdfLaTeX' ? ' Overleaf usa pdfLaTeX si no lo cambias.' : ''),
         state.principal !== 'main.tex' && 'Elige ' + state.principal + ' como «Main document».',
       ];
       cuerpo = el('div', null,
@@ -2361,6 +2395,7 @@
   function accionesTodas() {
     return [
       { etq: 'Compilar', tipo: 'Ctrl+Enter', grupo: 'Compilar y PDF', ic: 'i-play', run: clic('btn-compilar'), ok: () => !$('btn-compilar').disabled },
+      { etq: 'Cambiar de motor: LuaLaTeX o pdfLaTeX', tipo: 'Acción', ic: 'i-cambio', run: clic('btn-motor'), ok: () => !$('btn-motor').disabled },
       { etq: 'Compilar sin imágenes de figuras (activar o desactivar)', tipo: 'Acción', ic: 'i-play', run: clic('chk-sin-img'), ok: () => !$('chk-sin-img').disabled },
       { etq: 'Exportar a Word', tipo: 'Acción', ic: 'i-fichero', run: clic('btn-word'), ok: () => !$('btn-word').disabled },
       { etq: 'Compilar solo este capítulo', tipo: 'Ctrl+Mayús+Enter', grupo: 'Compilar y PDF', ic: 'i-play', run: clic('btn-compilar-solo'), ok: () => state.tesis && !$('btn-compilar-solo').disabled },
