@@ -360,8 +360,18 @@
   function actualizarBloqueo() {
     cm.setOption('readOnly', !state.path || state.abriendo || state.noUtf8);
     $('centro-vacio').hidden = !!state.path;
+    mostrarEditor(!!state.path);
     $('aviso-codificacion').hidden = !state.noUtf8;
     $('btn-reemplazar').disabled = $('btn-reemplazar-todo').disabled = !!cm.getOption('readOnly');
+  }
+
+  // Sin fichero abierto el editor no se ve (así desaparece la línea «1»). Al mostrarlo se remide
+  // antes de situar el cursor o el desplazamiento; con un fichero ya abierto no hace nada (sin parpadeo)
+  function mostrarEditor(v) {
+    const w = $('editor-wrap');
+    if (w.hidden === !v) return;
+    w.hidden = !v;
+    if (v) cm.refresh();
   }
 
   // conservarUndo: sustituye el texto como una edición más, para poder volver con Ctrl+Z
@@ -531,6 +541,12 @@
   function iniciarTabsFicheros() {
     const cont = $('abiertos');
     flechasTabs(cont, (b) => b.focus());
+    // La barra de desplazamiento está oculta: la rueda vertical mueve las pestañas en horizontal si desbordan
+    cont.addEventListener('wheel', (e) => {
+      if (e.ctrlKey || e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY) || cont.scrollWidth <= cont.clientWidth) return;
+      e.preventDefault();
+      cont.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * cont.clientWidth : e.deltaY;
+    }, { passive: false });
     cont.addEventListener('keydown', async (e) => {
       const b = document.activeElement;
       if (e.key !== 'Delete' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !b || b.getAttribute('role') !== 'tab' || !cont.contains(b)) return;
@@ -558,6 +574,12 @@
     abiertos.delete(path);
     pintarAbiertos();
     programarSesion();
+    if (!state.path) {
+      // al cerrar el último fichero el editor se oculta: el foco no se queda en el body, va a la primera fila
+      pintarCentroVacio();
+      const f = document.activeElement;
+      if (!f || f === document.body || !f.isConnected || $('editor-wrap').contains(f)) enfocarCentroVacio();
+    }
   }
   function ficheroVecino(paso) {
     const lista = [...abiertos.keys()];
@@ -614,6 +636,7 @@
       const nuevo = !e.doc;
       if (nuevo) { e.doc = docNuevo(r.data.text); e.hash = r.data.hash; marcasDeDocNuevo(path, e.doc); }
       state.path = path;
+      mostrarEditor(true);   // durante la carga actualizarBloqueo() aún vio el path anterior (null en la primera)
       state.noUtf8 = borrado ? e.noUtf8 : r.data.utf8 === false;
       fallo(null);
       mostrarDoc(e.doc);
@@ -792,7 +815,7 @@
         const cuentas = el('span', { class: 'cuentas' });
         if (f.words != null) {
           cuentas.append(el('span', { text: f.words + ' pal' }));
-          if (f.todos) cuentas.append(el('span', { class: 'con-todo', text: String(f.todos), title: f.todos + ' TODO pendientes' }));
+          if (f.todos) cuentas.append(insigniaPendientes(f.todos));
         }
         const fila = activable(el('div', {
           class: 'item-fichero' + (f.path === state.path ? ' activo' : ''),
@@ -816,6 +839,41 @@
     const vuelta = dePath ? [...cont.querySelectorAll('.item-fichero')].find((n) => n.dataset.path === dePath)
       : deGrupo ? [...cont.querySelectorAll('details')].find((d) => d.dataset.grupo === deGrupo)?.querySelector('summary') : null;
     if (vuelta) vuelta.focus();
+    pintarCentroVacio();
+  }
+  // Insignia de pendientes de un fichero (árbol y pantalla sin fichero)
+  function insigniaPendientes(n) {
+    return el('span', { class: 'con-todo', text: String(n), title: n === 1 ? '1 pendiente' : n + ' pendientes' });
+  }
+  // Pantalla sin fichero: los capítulos (o, si no hay, los primeros .tex) como puntos de partida.
+  // Se repinta al acabar cargarArbol y al cerrar el último fichero; conserva el foco si estaba en una fila
+  function pintarCentroVacio() {
+    const lista = $('centro-lista'), ficheros = state.ficheros;
+    const foco = document.activeElement, dePath = foco && lista.contains(foco) ? foco.dataset.path : null;
+    lista.textContent = '';
+    if (!ficheros) return;   // el árbol aún no ha llegado
+    let filas = ficheros.filter((f) => f.grupo === 'capitulos');
+    if (!filas.length) filas = ficheros.filter((f) => /\.tex$/i.test(f.path)).slice(0, 12);
+    $('centro-frase').hidden = !filas.length;
+    $('centro-sin').hidden = filas.length > 0;
+    for (const f of filas) {
+      const cuentas = el('span', { class: 'cuentas' });
+      if (f.words != null) {
+        cuentas.append(el('span', { text: f.words + ' pal' }));
+        if (f.todos) cuentas.append(insigniaPendientes(f.todos));
+      }
+      lista.append(el('li', null, el('button', {
+        type: 'button', class: 'centro-fila', 'data-path': f.path, title: f.path, onclick: () => { openFile(f.path); },
+      }, el('span', { text: f.path.split('/').pop() }), cuentas)));
+    }
+    if (dePath) {
+      const b = [...lista.querySelectorAll('button')].find((n) => n.dataset.path === dePath);
+      if (b) b.focus();
+    }
+  }
+  function enfocarCentroVacio() {
+    const b = $('centro-lista').querySelector('button');
+    if (b) b.focus();
   }
   function actualizarArbolActivo() {
     document.querySelectorAll('.item-fichero').forEach((n) => {
@@ -1018,7 +1076,9 @@
     PROB.lista = [];
     for (const e of abiertos.values()) if (e.doc) e.doc.clearGutter(GUTTER_BUILD);
     if (b) {
-      for (const [items, error] of [[b.errores, true], [b.citas_indefinidas, false], [b.refs_indefinidas, false]]) {
+      // Con b.ok falso LaTeX se detuvo a medias y da por inexistentes etiquetas que sí existen: solo los errores
+      const grupos = b.ok ? [[b.errores, true], [b.citas_indefinidas, false], [b.refs_indefinidas, false]] : [[b.errores, true]];
+      for (const [items, error] of grupos) {
         for (const it of items || []) {
           const n = normItem(it);
           if (!n.fichero || !(n.linea > 0)) continue;
@@ -1064,7 +1124,8 @@
     const sueltas = contar(d.citas_indefinidas) + contar(d.refs_indefinidas);
     const seg = (d.segundos || 0).toFixed(1) + ' s';
     if (d.ok) {
-      estadoBuild(d.paginas + ' pág · ' + seg + ' · overfull ' + contar(d.overfull)
+      const desb = contar(d.overfull);   // «overfull» de LaTeX: líneas que se salen del margen
+      estadoBuild(d.paginas + ' pág · ' + seg + ' · ' + desb + (desb === 1 ? ' línea desbordada' : ' líneas desbordadas')
         + (sueltas ? ' · ' + sueltas + (sueltas === 1 ? ' cita o referencia sin resolver' : ' citas o referencias sin resolver') : '')
         + (d.solo ? ' (solo capítulo)' : '') + (d.pdf && d.pdf.sin_imagenes ? ' (sin imágenes)' : ''), sueltas ? 'aviso' : 'ok', true);
       recargarPdf(d.pdf);   // si falla no se recarga: se sigue viendo el anterior, en la misma página
@@ -1153,8 +1214,8 @@
     const rf = state.lastRefs;
     actualizarInsignia();
     if (rf) {
-      if (rf.ok && !(rf.problemas || []).length) c.append(el('h4', null, icono('i-check'), ' Comprobar refs: sin problemas'));
-      else { const s = seccion('Comprobar refs: problemas', rf.problemas || [], 'error', false); if (s) c.append(s); }
+      if (rf.ok && !(rf.problemas || []).length) c.append(el('h4', null, icono('i-check'), ' Comprobar referencias: sin problemas'));
+      else { const s = seccion('Comprobar referencias: problemas', rf.problemas || [], 'error', false); if (s) c.append(s); }
     }
   }
 
@@ -1199,7 +1260,7 @@
       campo('t-origen', 'Ruta absoluta del .csv / .xlsx', 'C:\\datos\\resultados.csv'),
       campoCap('t-cap', '04'),
       campo('t-nombre', 'Nombre', 'resultados'),
-      campo('t-label', 'Label (opcional)', 'tab:resultados'),
+      campo('t-label', 'Etiqueta (opcional)', 'tab:resultados'),
       campo('t-dec', 'Decimales (opcional)', ''),
       el('label', { class: 'campo fila' }, el('input', { type: 'checkbox', id: 't-si' }), 'Usar siunitx'));
     let resultado = null;
@@ -1305,7 +1366,7 @@
       el('label', { class: 'campo' }, 'Mensaje de la versión', msg),
       grupo(state.tesis ? 'Tesis' : 'Proyecto', cambios.filter((c) => c.tesis)),
       grupo('Otros ficheros', cambios.filter((c) => !c.tesis)),
-      el('p', { class: 'ayuda', text: 'Solo se guardan los ficheros marcados. Es un commit local: no se hace push.' })), [
+      el('p', { class: 'ayuda', text: 'Solo se guardan los ficheros marcados. Es una versión local: no se sube nada a internet.' })), [
       { texto: 'Cancelar', valor: 'no' },
       {
         texto: 'Guardar versión', valor: 'ok', cls: 'primario',
@@ -1567,7 +1628,7 @@
     pintarMas();
   }
 
-  // --- Plegar paneles (F2) y modo concentración (F1)
+  // --- Plegar paneles (Alt+1 y Alt+2) y modo concentración (Alt+3)
   // Estado en localStorage: {ancho:{arbol,panel}, estrecho:{arbol,panel}}; «estrecho» es una ventana de menos de 1100 px
   const CLAVE_PLEGADO = 'editor_plegado';
   const LADOS = {
@@ -1897,6 +1958,8 @@
   }
   function pintarEsquema(nuevo) {
     const cont = $('lista-esquema');
+    // texto del estado vacío: sin fichero abierto no hay esquema; con fichero y sin títulos, otro mensaje
+    $('esquema-vacio').textContent = state.path ? 'Sin secciones en este fichero.' : 'Abre un fichero para ver su esquema.';
     if (nuevo) cont.dataset.pintado = '';
     if ($('panel-esquema').hidden && nuevo) return;   // se pintará al mostrar la pestaña
     if (cont.dataset.pintado === '1') return;
@@ -2074,6 +2137,8 @@
     cm.focus();
   }
   function iniciarBusqueda() {
+    // el estado se recorta con puntos suspensivos si no cabe: el texto completo queda en el title
+    new MutationObserver(() => { $('aqui-estado').title = $('aqui-estado').textContent; }).observe($('aqui-estado'), { childList: true });
     $('aqui-q').addEventListener('input', () => buscarAqui(true));
     ['aqui-re', 'aqui-mayus'].forEach((id) => $(id).addEventListener('change', () => buscarAqui(true)));
     $('btn-aqui-ant').addEventListener('click', () => buscarPaso(-1));
@@ -2140,54 +2205,165 @@
     inp.focus(); inp.select();
   }
 
+  // --- Tamaño de letra y ancho del renglón: solo del editor (variables --letra-editor y --ancho-texto)
+  const LETRA = { min: 13, max: 18, def: 14 };
+  const ANCHOS = [{ v: 80, txt: '80 caracteres' }, { v: 90, txt: '90 caracteres' }, { v: 100, txt: '100 caracteres' }, { v: 'completo', txt: 'completo' }];
+  const ANCHO_DEF = 90;
+  const EDI = { letra: LETRA.def, ancho: ANCHO_DEF };
+  // Valores ausentes o inválidos dan el de por defecto
+  function leerEditorVista() {
+    const l = lsGet('editor_letra'), a = lsGet('editor_ancho');
+    EDI.letra = /^\d{2}$/.test(l) && +l >= LETRA.min && +l <= LETRA.max ? +l : LETRA.def;
+    EDI.ancho = a === 'completo' ? 'completo' : /^\d+$/.test(a) && ANCHOS.some((x) => x.v === +a) ? +a : ANCHO_DEF;
+  }
+  // Hace f() (que cambia el tamaño del texto) y deja la línea del cursor a la misma altura relativa de la vista
+  function conservandoCursor(f) {
+    const c = cm.getCursor(), i0 = cm.getScrollInfo(), t0 = cm.cursorCoords(c, 'local').top;
+    const frac = i0.clientHeight && t0 >= i0.top && t0 <= i0.top + i0.clientHeight ? (t0 - i0.top) / i0.clientHeight : null;
+    f();
+    if (frac !== null) cm.scrollTo(null, cm.cursorCoords(c, 'local').top - frac * cm.getScrollInfo().clientHeight);
+  }
+  function aplicarEditorVista(conservar) {
+    const st = document.documentElement.style;
+    st.setProperty('--letra-editor', EDI.letra + 'px');
+    st.setProperty('--ancho-texto', EDI.ancho === 'completo' ? '100%' : EDI.ancho + 'ch');
+    if (conservar) conservandoCursor(() => cm.refresh()); else cm.refresh();
+  }
+  function ponerLetra(n) {
+    if (n < LETRA.min) { mensaje('Letra al mínimo (' + LETRA.min + ' px)'); return; }
+    if (n > LETRA.max) { mensaje('Letra al máximo (' + LETRA.max + ' px)'); return; }
+    EDI.letra = n;
+    lsSet('editor_letra', String(n));
+    aplicarEditorVista(true);
+    mensaje('Letra a ' + n + ' px');
+  }
+  const cambiarLetra = (paso) => ponerLetra(EDI.letra + paso);
+  function ponerAncho(v) {
+    EDI.ancho = v;
+    lsSet('editor_ancho', String(v));
+    aplicarEditorVista(true);
+    mensaje(v === 'completo' ? 'Renglón a todo el ancho' : 'Renglón de ' + v + ' caracteres');
+  }
+  function iniciarEditorVista() {
+    leerEditorVista();
+    aplicarEditorVista(false);
+  }
+
+  // --- Ayuda de atajos (F1): sale de la misma lista que la paleta, más lo que solo existe en los manejadores de teclado
+  const GRUPOS_ATAJOS = ['Escribir', 'Buscar', 'Ficheros', 'Compilar y PDF', 'Ventana', 'Otros'];
+  const TIPOS_SIN_ATAJO = ['Acción', 'Navegar', 'Letra', 'Ancho'];
+  const esAtajo = (a) => !TIPOS_SIN_ATAJO.includes(a.tipo.replace(/ ✓$/, ''));
+  // Atajos que no son una acción de la paleta (cada uno verificado en su manejador)
+  const ATAJOS_EXTRA = [
+    { tipo: 'Ctrl+K', etq: 'Paleta de comandos y ficheros', grupo: 'Ventana' },
+    { tipo: 'F3', etq: 'Coincidencia siguiente (con la búsqueda del fichero abierta)', grupo: 'Buscar' },
+    { tipo: 'Mayús+F3', etq: 'Coincidencia anterior (con la búsqueda del fichero abierta)', grupo: 'Buscar' },
+    { tipo: 'Enter / Mayús+Enter', etq: 'Siguiente o anterior coincidencia, en el campo de buscar', grupo: 'Buscar' },
+    { tipo: 'Enter', etq: 'Reemplazar, en el campo «Reemplazar por»', grupo: 'Buscar' },
+    { tipo: 'Esc', etq: 'Cerrar la búsqueda del fichero', grupo: 'Buscar' },
+    { tipo: 'Ctrl+F', etq: 'Buscar en el PDF (con el foco en el PDF)', grupo: 'Buscar' },
+    { tipo: 'Mayús+F8', etq: 'Ir al error anterior', grupo: 'Compilar y PDF' },
+    { tipo: 'Doble clic', etq: 'En el PDF: ir al código de esa palabra', grupo: 'Compilar y PDF' },
+    { tipo: 'Supr', etq: 'Cerrar la pestaña de fichero con el foco', grupo: 'Ficheros' },
+    { tipo: 'Clic central', etq: 'Cerrar una pestaña de fichero', grupo: 'Ficheros' },
+    { tipo: 'F2', etq: 'Cambiar el nombre del fichero (con el foco en la lista de ficheros)', grupo: 'Ficheros' },
+    { tipo: '← / → / Inicio / Fin', etq: 'Moverse entre las pestañas (con el foco en una)', grupo: 'Ventana' },
+    { tipo: '← / →', etq: 'Cambiar el ancho de un panel (con el foco en su separador)', grupo: 'Ventana' },
+  ];
+  // «Ctrl+Mayús+F» -> <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>F</kbd>; « / » separa alternativas
+  function teclasKbd(tipo) {
+    const out = [];
+    tipo.split(' / ').forEach((alt, i) => {
+      if (i) out.push(' o ');
+      alt.split('+').forEach((t, j) => {
+        if (j) out.push(el('span', { class: 'atajo-mas', text: '+' }));
+        out.push(el('kbd', { text: t }));
+      });
+    });
+    return out;
+  }
+  async function abrirAtajos() {
+    const grupos = new Map(GRUPOS_ATAJOS.map((g) => [g, []]));
+    for (const a of accionesTodas().filter(esAtajo).concat(ATAJOS_EXTRA)) grupos.get(grupos.has(a.grupo) ? a.grupo : 'Otros').push(a);
+    // contenedor exterior: desplaza en vertical; interior: columnas CSS sin altura limitada
+    const cuerpo = el('div', { class: 'atajos' }, el('div', { class: 'atajos-cols' },
+      [...grupos].filter(([, l]) => l.length).map(([g, l]) => el('section', { class: 'atajos-grupo' },
+        el('h4', { text: g }),
+        el('dl', null, l.flatMap((a) => [el('dt', null, teclasKbd(a.tipo)), el('dd', { text: a.etq })]))))));
+    const p = dialogo('Atajos de teclado', cuerpo, [{ texto: 'Cerrar', valor: null }]);
+    // si la lista no cabe se desplaza, y entonces el teclado debe poder llegar a ella
+    const ajustar = () => {
+      const desborda = cuerpo.scrollHeight > cuerpo.clientHeight + 1;
+      if (desborda) { cuerpo.tabIndex = 0; cuerpo.setAttribute('role', 'region'); cuerpo.setAttribute('aria-label', 'Lista de atajos'); }
+      else { cuerpo.removeAttribute('tabindex'); cuerpo.removeAttribute('role'); cuerpo.removeAttribute('aria-label'); }
+    };
+    ajustar();
+    window.addEventListener('resize', ajustar);
+    await p;
+    window.removeEventListener('resize', ajustar);
+  }
+
   // --- Paleta de comandos (Ctrl/Cmd+K)
   const normTxt = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const clic = (id) => () => $(id).click();
   const verPanel = (n) => () => { abrirPanel('panel'); mostrarPanel(n); };
   const verLTab = (n) => () => { abrirPanel('arbol'); mostrarLTab(n); };
-  function accionesPaleta() {
+  // Todas las acciones, sin filtrar por `ok` (la ayuda de atajos las necesita todas).
+  // tipo: el atajo de teclado, o 'Acción' / 'Navegar' / 'Letra' / 'Ancho' si no lo tiene.
+  // grupo: sección de la ayuda de atajos (si falta, «Otros»). alias: términos antiguos que también encuentran la acción.
+  function accionesTodas() {
     return [
-      { etq: 'Compilar', tipo: 'Ctrl+Enter', ic: 'i-play', run: clic('btn-compilar'), ok: () => !$('btn-compilar').disabled },
+      { etq: 'Compilar', tipo: 'Ctrl+Enter', grupo: 'Compilar y PDF', ic: 'i-play', run: clic('btn-compilar'), ok: () => !$('btn-compilar').disabled },
       { etq: 'Compilar sin imágenes de figuras (activar o desactivar)', tipo: 'Acción', ic: 'i-play', run: clic('chk-sin-img'), ok: () => !$('chk-sin-img').disabled },
       { etq: 'Exportar a Word', tipo: 'Acción', ic: 'i-fichero', run: clic('btn-word'), ok: () => !$('btn-word').disabled },
-      { etq: 'Compilar solo este capítulo', tipo: 'Ctrl+Mayús+Enter', ic: 'i-play', run: clic('btn-compilar-solo'), ok: () => state.tesis && !$('btn-compilar-solo').disabled },
+      { etq: 'Compilar solo este capítulo', tipo: 'Ctrl+Mayús+Enter', grupo: 'Compilar y PDF', ic: 'i-play', run: clic('btn-compilar-solo'), ok: () => state.tesis && !$('btn-compilar-solo').disabled },
       { etq: 'Limpiar y recompilar', tipo: 'Acción', ic: 'i-refrescar', run: clic('btn-limpiar'), ok: () => !$('btn-limpiar').disabled },
       { etq: 'Cancelar compilación', tipo: 'Acción', ic: 'i-alerta', run: clic('btn-cancelar'), ok: () => !$('btn-cancelar').hidden },
-      { etq: 'Comprobar referencias', tipo: 'Acción', ic: 'i-check', run: clic('btn-refs'), ok: () => !$('btn-refs').disabled },
-      { etq: 'Guardar', tipo: 'Ctrl+S', ic: 'i-guardar', run: () => { guardar(); } },
-      { etq: 'Buscar en este fichero', tipo: 'Ctrl+F', ic: 'i-buscar', run: () => abrirBusqueda(false), ok: () => !!state.path },
-      { etq: 'Reemplazar en este fichero', tipo: 'Ctrl+H', ic: 'i-buscar', run: () => abrirBusqueda(true), ok: () => !!state.path },
-      { etq: 'Ver esta línea en el PDF', tipo: 'Ctrl+J', ic: 'i-fichero', run: () => irAlPdf(), ok: () => !!state.path && !!PDF.v },
+      { etq: 'Comprobar referencias', tipo: 'Acción', alias: 'refs', ic: 'i-check', run: clic('btn-refs'), ok: () => !$('btn-refs').disabled },
+      { etq: 'Guardar', tipo: 'Ctrl+S', grupo: 'Ficheros', ic: 'i-guardar', run: () => { guardar(); } },
+      { etq: 'Buscar en este fichero', tipo: 'Ctrl+F', grupo: 'Buscar', ic: 'i-buscar', run: () => abrirBusqueda(false), ok: () => !!state.path },
+      { etq: 'Reemplazar en este fichero', tipo: 'Ctrl+H', grupo: 'Buscar', ic: 'i-buscar', run: () => abrirBusqueda(true), ok: () => !!state.path },
+      { etq: 'Ver esta línea en el PDF', tipo: 'Ctrl+J', grupo: 'Compilar y PDF', ic: 'i-fichero', run: () => irAlPdf(), ok: () => !!state.path && !!PDF.v },
       { etq: 'Buscar en el PDF', tipo: 'Acción', ic: 'i-buscar', run: abrirBusquedaPdf, ok: () => !!PDF.v },
-      { etq: 'Comentar o descomentar líneas', tipo: 'Ctrl+/', ic: 'i-lista', run: comentar, ok: () => !!state.path },
-      { etq: 'Plegar o desplegar el bloque actual', tipo: 'Ctrl+Q', ic: 'i-esquema', run: plegarAqui, ok: () => !!state.path },
+      { etq: 'Comentar o descomentar líneas', tipo: 'Ctrl+/', grupo: 'Escribir', ic: 'i-lista', run: comentar, ok: () => !!state.path },
+      { etq: 'Plegar o desplegar el bloque actual', tipo: 'Ctrl+Q', grupo: 'Escribir', ic: 'i-esquema', run: plegarAqui, ok: () => !!state.path },
       { etq: 'Plegar todas las secciones', tipo: 'Acción', ic: 'i-esquema', run: plegarTodo, ok: () => !!state.path },
       { etq: 'Desplegar todo', tipo: 'Acción', ic: 'i-esquema', run: () => cm.execCommand('unfoldAll'), ok: () => !!state.path },
-      { etq: 'Cerrar este fichero', tipo: 'Alt+W', ic: 'i-fichero', run: () => cerrarFichero(state.path), ok: () => !!state.path },
-      { etq: 'Fichero abierto siguiente', tipo: 'Alt+AvPág', ic: 'i-fichero', run: () => ficheroVecino(1), ok: () => abiertos.size > 1 },
-      { etq: 'Fichero abierto anterior', tipo: 'Alt+RePág', ic: 'i-fichero', run: () => ficheroVecino(-1), ok: () => abiertos.size > 1 },
-      { etq: 'Guardar versión (git commit)', tipo: 'Acción', ic: 'i-git', run: clic('btn-version') },
+      { etq: 'Cerrar este fichero', tipo: 'Alt+W', grupo: 'Ficheros', ic: 'i-fichero', run: () => cerrarFichero(state.path), ok: () => !!state.path },
+      { etq: 'Fichero abierto siguiente', tipo: 'Alt+AvPág', grupo: 'Ficheros', ic: 'i-fichero', run: () => ficheroVecino(1), ok: () => abiertos.size > 1 },
+      { etq: 'Fichero abierto anterior', tipo: 'Alt+RePág', grupo: 'Ficheros', ic: 'i-fichero', run: () => ficheroVecino(-1), ok: () => abiertos.size > 1 },
+      { etq: 'Guardar versión (git)', tipo: 'Acción', alias: 'commit', ic: 'i-git', run: clic('btn-version') },
       { etq: 'Tabla desde CSV/Excel…', tipo: 'Acción', ic: 'i-tabla', run: clic('btn-tabla') },
       { etq: 'Figura desde script…', tipo: 'Acción', ic: 'i-grafica', run: clic('btn-figura') },
       { etq: 'Importar PNG…', tipo: 'Acción', ic: 'i-imagen', run: clic('btn-png') },
       { etq: 'Conmutar tema claro/oscuro', tipo: 'Acción', ic: 'i-luna', run: clic('btn-tema') },
-      { etq: 'Buscar en el proyecto', tipo: 'Ctrl+Mayús+F', ic: 'i-buscar', run: abrirBuscar },
+      { etq: 'Letra más grande', tipo: 'Letra', ic: 'i-mas', run: () => cambiarLetra(1) },
+      { etq: 'Letra más pequeña', tipo: 'Letra', ic: 'i-menos', run: () => cambiarLetra(-1) },
+      { etq: 'Letra normal (' + LETRA.def + ' px)', tipo: 'Letra', ic: 'i-refrescar', run: () => ponerLetra(LETRA.def) },
+      ...ANCHOS.map((a) => ({
+        etq: 'Ancho del renglón: ' + a.txt, tipo: 'Ancho' + (EDI.ancho === a.v ? ' ✓' : ''), ic: 'i-lista', run: () => ponerAncho(a.v),
+      })),
+      { etq: 'Buscar en el proyecto', tipo: 'Ctrl+Mayús+F', grupo: 'Buscar', ic: 'i-buscar', run: abrirBuscar },
       { etq: 'Historial del fichero: comparar y restaurar', tipo: 'Acción', ic: 'i-reloj', run: clic('btn-historial'), ok: () => !!state.path },
       { etq: state.tesis ? 'Nuevo capítulo o apéndice' : 'Nuevo fichero', tipo: 'Acción', ic: 'i-mas', run: () => dialogoNuevo() },
       { etq: 'Cambiar el nombre del fichero abierto', tipo: 'Acción', ic: 'i-lapiz', run: () => dialogoRenombrar(state.path), ok: () => (state.ficheros || []).some((f) => f.path === state.path && f.renombrable) },
       { etq: 'Descargar el proyecto en ZIP', tipo: 'Acción', ic: 'i-descargar', run: clic('btn-zip') },
-      { etq: 'Mostrar u ocultar el panel izquierdo', tipo: 'Alt+1', ic: 'i-izq', run: () => alternarPanel('arbol') },
-      { etq: 'Mostrar u ocultar el panel derecho', tipo: 'Alt+2', ic: 'i-der', run: () => alternarPanel('panel') },
-      { etq: 'Modo concentración', tipo: 'Alt+3', ic: 'i-concentrar', run: () => concentrar() },
-      { etq: 'Ir al error siguiente', tipo: 'F8', ic: 'i-alerta', run: () => irAProblema(1) },
+      { etq: 'Mostrar u ocultar el panel izquierdo', tipo: 'Alt+1', grupo: 'Ventana', ic: 'i-izq', run: () => alternarPanel('arbol') },
+      { etq: 'Mostrar u ocultar el panel derecho', tipo: 'Alt+2', grupo: 'Ventana', ic: 'i-der', run: () => alternarPanel('panel') },
+      { etq: 'Modo concentración', tipo: 'Alt+3', grupo: 'Ventana', ic: 'i-concentrar', run: () => concentrar() },
+      { etq: 'Ir al error siguiente', tipo: 'F8', grupo: 'Compilar y PDF', ic: 'i-alerta', run: () => irAProblema(1) },
+      { etq: 'Atajos de teclado', tipo: 'F1', grupo: 'Ventana', ic: 'i-lista', run: abrirAtajos },
       { etq: 'Cambiar de proyecto o crear uno nuevo', tipo: 'Acción', ic: 'i-carpeta', run: clic('btn-proyectos') },
       { etq: 'Esquema del documento', tipo: 'Navegar', ic: 'i-esquema', run: verLTab('esquema') },
-      { etq: 'TODOs del proyecto', tipo: 'Navegar', ic: 'i-todo', run: verLTab('todos') },
+      { etq: 'Pendientes del proyecto', tipo: 'Navegar', alias: 'todo todos', ic: 'i-todo', run: verLTab('todos') },
       { etq: 'Ficheros', tipo: 'Navegar', ic: 'i-carpeta', run: verLTab('ficheros') },
       { etq: 'Ir a PDF', tipo: 'Navegar', ic: 'i-fichero', run: verPanel('pdf') },
       { etq: 'Ir a Compilación', tipo: 'Navegar', ic: 'i-lista', run: verPanel('build') },
       { etq: 'Ir a Figuras y tablas', tipo: 'Navegar', ic: 'i-imagen', run: verLTab('recursos') },
-    ].filter((a) => !a.ok || a.ok());
+    ];
+  }
+  function accionesPaleta() {
+    return accionesTodas().filter((a) => !a.ok || a.ok());
   }
   function entradasPaleta() {
     const ficheros = (state.ficheros || []).map((f) => ({
@@ -2195,16 +2371,18 @@
       run: () => { openFile(f.path); },
     }));
     return accionesPaleta().concat(ficheros).map((e) => {
-      e.n = normTxt(e.etq); e.nb = e.base ? normTxt(e.base) : ''; return e;
+      e.n = normTxt(e.etq); e.nb = e.base ? normTxt(e.base) : ''; e.al = e.alias ? normTxt(e.alias) : ''; return e;
     });
   }
-  // Puntuación (menor = mejor): prefijo, subcadena, subsecuencia; -1 = no coincide
+  // Puntuación (menor = mejor): prefijo, subcadena, alias (subcadena, peor que la de la etiqueta), subsecuencia; -1 = no coincide
   function puntuar(q, e) {
     if (!q) return 0;
     if (e.n.startsWith(q)) return 0;
     if (e.nb && e.nb.startsWith(q)) return 1;
     const i = e.n.indexOf(q);
     if (i >= 0) return 10 + i;
+    const k0 = e.al ? e.al.indexOf(q) : -1;   // términos antiguos: «todo», «commit», «refs»
+    if (k0 >= 0) return 500 + k0;
     let j = 0, ini = -1, fin = -1;
     for (let k = 0; k < e.n.length && j < q.length; k++) {
       if (e.n[k] === q[j]) { if (ini < 0) ini = k; fin = k; j++; }
@@ -2274,6 +2452,7 @@
       const k = (e.key || '').toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
       const libre = $('modal-fondo').hidden && $('inicio').hidden && !paletaAbierta();
       const atajo = (f) => { e.preventDefault(); e.stopPropagation(); if (libre && !e.repeat) f(); };
+      if (k === 'f1' && !ctrl && !e.altKey && !e.shiftKey) { atajo(abrirAtajos); return; }
       if (e.altKey && !ctrl) {
         if (k === 'w') atajo(() => cerrarFichero(state.path));
         else if (k === 'pagedown') atajo(() => ficheroVecino(1));
@@ -2382,11 +2561,19 @@
     if (state.recSel && !state.recursos.some((x) => x.ruta === state.recSel)) state.recSel = null;
     pintarRecursos();
   }
+  // Los recursos que pasan el filtro del campo
+  function recursosVisibles() {
+    const todos = state.recursos || [], q = normTxt($('recursos-filtro').value.trim());
+    return q ? todos.filter((x) => normTxt([x.ruta, ...(x.etiquetas || [])].join(' ')).includes(q)) : todos;
+  }
   function pintarRecursos() {
     const todos = state.recursos || [], cont = $('lista-recursos');
     const q = normTxt($('recursos-filtro').value.trim());
-    const lista = q ? todos.filter((x) => normTxt([x.ruta, ...(x.etiquetas || [])].join(' ')).includes(q)) : todos;
+    const lista = recursosVisibles();
     cont.textContent = '';
+    // estado vacío: con filtro sin resultados, el texto tecleado (textContent: nada se interpreta como HTML)
+    $('recursos-vacio').textContent = todos.length && !lista.length
+      ? 'Ningún resultado para “' + $('recursos-filtro').value.trim() + '”.' : 'Sin figuras ni tablas.';
     $('recursos-contador').textContent = todos.length
       ? (q ? lista.length + ' de ' + todos.length : todos.length) + (todos.length === 1 ? ' fichero' : ' ficheros')
       : 'Figuras y tablas';
@@ -2432,7 +2619,8 @@
   }
   function pintarPrevia() {
     const cont = $('recursos-previa');
-    const it = (state.recursos || []).find((x) => x.ruta === state.recSel);
+    // la vista previa solo se ve si el recurso elegido está en la lista filtrada; state.recSel no se pierde
+    const it = recursosVisibles().find((x) => x.ruta === state.recSel);
     cont.textContent = '';
     cont.hidden = !it;
     if (!it) return;
@@ -2745,6 +2933,7 @@
 
   actualizarBloqueo();
   iniciarTema();
+  iniciarEditorVista();   // antes de abrir ningún fichero
   iniciarSeparadores();
   iniciarPlegado();
   iniciarMenus();
