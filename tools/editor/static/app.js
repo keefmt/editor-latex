@@ -1202,10 +1202,13 @@
     const c = $('lista-build'); c.textContent = '';
     const b = state.lastBuild;
     if (b) {
+      // Con b.ok falso LaTeX se detuvo a medias: citas y referencias indefinidas no son fiables (como en marcarBuild)
       c.append(...[
         seccion('Errores', b.errores, 'error', false),
-        seccion('Citas indefinidas', b.citas_indefinidas, 'error', false),
-        seccion('Referencias indefinidas', b.refs_indefinidas, 'error', false),
+        b.ok ? seccion('Citas indefinidas', b.citas_indefinidas, 'error', false) : null,
+        b.ok ? seccion('Referencias indefinidas', b.refs_indefinidas, 'error', false) : null,
+        !b.ok && (contar(b.citas_indefinidas) || contar(b.refs_indefinidas))
+          ? el('p', { class: 'ayuda', text: 'Las citas y referencias se comprueban cuando la compilación termina sin errores.' }) : null,
         seccion('Avisos', b.avisos, 'aviso', true),
       ].filter(Boolean));
     }
@@ -1498,6 +1501,18 @@
       $('nombre-fichero').textContent = $('estado-fichero').textContent = hecho.path;
       actualizarBotonSolo();
     }
+    // Los problemas ya calculados pasan a apuntar al nombre nuevo (PROB.i no cambia)
+    let cambio = false;
+    const apuntar = (o) => {
+      if (!o || typeof o !== 'object') return;
+      const f = o.fichero !== undefined ? o.fichero : o.file;
+      if (f && normPath(f) === normPath(path)) { o.fichero = hecho.path; cambio = true; }
+    };
+    for (const p of PROB.lista) apuntar(p);
+    const lb = state.lastBuild;
+    if (lb) for (const k of ['errores', 'citas_indefinidas', 'refs_indefinidas']) if (Array.isArray(lb[k])) lb[k].forEach(apuntar);
+    if (state.lastRefs && Array.isArray(state.lastRefs.problemas)) state.lastRefs.problemas.forEach(apuntar);
+    if (cambio) pintarLista();
     pintarAbiertos(); programarSesion();
     await trasEstructura(hecho.cambiados.map((c) => (c === path ? hecho.path : c)));
     mensaje('Ahora se llama ' + hecho.path + (hecho.cambiados.length ? '. Actualizado: ' + hecho.cambiados.join(', ') : ''));
@@ -1550,7 +1565,8 @@
   // Insignia con el número de problemas de la última compilación
   function actualizarInsignia() {
     const b = state.lastBuild, i = $('ptab-build-n');
-    const n = b ? contar(b.errores) + contar(b.citas_indefinidas) + contar(b.refs_indefinidas) : 0;
+    // Con b.ok falso las citas y referencias indefinidas no son fiables: solo cuentan los errores
+    const n = b ? contar(b.errores) + (b.ok ? contar(b.citas_indefinidas) + contar(b.refs_indefinidas) : 0) : 0;
     i.hidden = !b;
     i.textContent = n ? String(n) : '';
     if (n) { i.removeAttribute('role'); i.removeAttribute('aria-label'); }
