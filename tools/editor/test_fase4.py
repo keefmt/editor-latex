@@ -10,6 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import historial  # noqa: E402
+import proyectos  # noqa: E402
 import server  # noqa: E402
 
 CAP = "capitulos/01_uno.tex"
@@ -172,9 +173,31 @@ def test_fichero_nuevo_en_otro_proyecto(tmp_path, monkeypatch):
 def test_zip(raiz):
     (raiz / "build").mkdir()
     (raiz / "build/main.pdf").write_bytes(b"x")
-    z = zipfile.ZipFile(io.BytesIO(server.zip_proyecto()))
-    assert sorted(z.namelist()) == ["t/capitulos/01_uno.tex", "t/capitulos/02_dos.tex", "t/main.tex"]
-    assert z.read("t/main.tex") == PRINCIPAL.encode()
+    (raiz / ".gitignore").write_bytes(b"build/\n")
+    (raiz / "figuras").mkdir()
+    (raiz / "figuras/año 1.png").write_bytes(b"x")
+    datos, avisos = server.zip_proyecto()
+    z = zipfile.ZipFile(io.BytesIO(datos))
+    assert sorted(z.namelist()) == ["capitulos/01_uno.tex", "capitulos/02_dos.tex", "figuras/año 1.png", "main.tex"]
+    assert z.read("main.tex") == PRINCIPAL.encode() and avisos == []
+
+
+@pytest.mark.parametrize("limite, valor, texto, mayor", [
+    ("OVERLEAF_FICHEROS", 2, "3 ficheros", "foto.png"), ("OVERLEAF_SUBIDA", 150, "El ZIP ocupa", "foto.png"),
+    ("OVERLEAF_SUBIDA", 1500, "por fichero. Lo superan: 1", "foto.png"), ("OVERLEAF_TEXTO", 250, "texto editable. Lo superan: 1", "b.bib"),
+    ("OVERLEAF_TEXTO_TOTAL", 350, "suman", "b.bib")])
+def test_cada_limite_de_overleaf_se_avisa(monkeypatch, limite, valor, texto, mayor):
+    tamanos = [("main.tex", 100), ("b.bib", 300), ("foto.png", 2000)]
+    assert proyectos.avisos_overleaf(tamanos, 200) == []
+    monkeypatch.setattr(proyectos, limite, valor)
+    a = [x for x in proyectos.avisos_overleaf(tamanos, 200) if texto in x["texto"]]
+    assert len(a) == 1 and a[0]["ficheros"][0]["ruta"] == mayor
+
+
+def test_los_limites_de_overleaf_son_los_publicados():
+    mb = 1024 * 1024
+    assert (proyectos.OVERLEAF_FICHEROS, proyectos.OVERLEAF_SUBIDA, proyectos.OVERLEAF_TEXTO, proyectos.OVERLEAF_TEXTO_TOTAL) \
+        == (2000, 50 * mb, 2 * mb, 7 * mb)
 
 
 def test_describir_citas():

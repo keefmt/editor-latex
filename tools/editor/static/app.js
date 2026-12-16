@@ -1586,6 +1586,19 @@
     [{ texto: 'Cerrar', valor: 'si', cls: 'primario' }]);
   }
   $('btn-motor').addEventListener('click', cambiarMotor);
+  // Para los dos ZIP que se suben a Overleaf: «Descargar LaTeX» y la copia de seguridad
+  function pasosOverleaf(motor) {
+    return el('ol', null, [
+      'En Overleaf, crea un proyecto con «Upload Project» y elige el ZIP.',
+      'En los ajustes del proyecto, pon «Compiler» en ' + motor + '.' + (motor !== 'pdfLaTeX' ? ' Overleaf usa pdfLaTeX si no lo cambias.' : ''),
+      state.principal !== 'main.tex' && 'Elige ' + state.principal + ' como «Main document».',
+    ].filter(Boolean).map((t) => el('li', { text: t })));
+  }
+  function avisosOverleaf(avisos) {
+    return avisos.length ? el('div', { class: 'caja-aviso' }, el('b', { text: 'Puede que Overleaf no acepte este ZIP' }),
+      avisos.map((a) => el('div', null, el('p', { text: a.texto + ' Los más grandes:' }),
+        el('ul', null, a.ficheros.map((f) => el('li', { text: f.ruta + ' (' + tamanoLegible(f.bytes) + ')' })))))) : null;
+  }
   $('btn-zip').addEventListener('click', async () => {
     const btn = $('btn-zip');
     let cuerpo;
@@ -1599,14 +1612,10 @@
       setTimeout(() => URL.revokeObjectURL(url), 60000);
       mensaje('ZIP descargado');
       const motor = await motorDelProyecto();
-      const pasos = [
-        'En Overleaf, crea un proyecto con «Upload Project» y elige el ZIP.',
-        'En los ajustes del proyecto, pon «Compiler» en ' + motor + '.' + (motor !== 'pdfLaTeX' ? ' Overleaf usa pdfLaTeX si no lo cambias.' : ''),
-        state.principal !== 'main.tex' && 'Elige ' + state.principal + ' como «Main document».',
-      ];
       cuerpo = el('div', null,
         el('p', { text: state.nombre + '.zip contiene los textos, las figuras y la bibliografía del proyecto.' }),
-        el('ol', null, pasos.filter(Boolean).map((t) => el('li', { text: t }))),
+        avisosOverleaf(JSON.parse(f.headers.get('X-Avisos') || '[]')),
+        pasosOverleaf(motor),
         el('p', { class: 'ayuda', text: 'En otro editor LaTeX, descomprime el ZIP y compila ' + state.principal + ' con ' + motor + '. Es una copia: lo que cambies fuera no vuelve a esta app.' }));
     } finally {
       btn.disabled = false;
@@ -1615,6 +1624,70 @@
     // 'Cerrar' está en SALIDAS: así Esc cierra el diálogo
     await dialogo('Proyecto descargado', cuerpo, [{ texto: 'Cerrar', valor: 'si', cls: 'primario' }]);
   });
+
+  // --- Copia de seguridad: dos ZIP en la carpeta que elige el usuario
+  // -> true si hay carpeta nueva
+  async function elegirCarpetaCopias(titulo, texto) {
+    let elegida = false;
+    await dialogo(titulo, el('p', { text: texto }), [{ texto: 'Cancelar', valor: 'no' },
+      { texto: 'Elegir carpeta…', valor: 'si', cls: 'primario', alPulsar: async () => {
+        errorDialogo('');
+        let r = await api('POST', '/api/elegir_carpeta');
+        if (r.ok && !r.data.ruta) return true;   // ha cerrado la ventana sin elegir: no se hace nada
+        if (r.ok) r = await api('POST', '/api/copia_carpeta', { ruta: r.data.ruta });
+        if (!r.ok) { errorDialogo(errTxt(r)); return false; }
+        elegida = true;
+        return true;
+      } }]);
+    return elegida;
+  }
+  // El editor se bloquea durante la copia: un guardado esperaría a que terminase
+  async function pedirCopia() {
+    const btn = $('btn-copia'), txt = btn.querySelector('span');
+    if (state.abriendo || !(await guardarSiSucio())) return null;
+    if (state.abriendo) return null;
+    state.abriendo = true; actualizarBloqueo(); ocupadoBuild(true);
+    btn.disabled = true; txt.textContent = 'Copiando…';
+    mensaje('Haciendo la copia de seguridad…');
+    try {
+      return await api('POST', '/api/copia_seguridad', {});
+    } finally {
+      state.abriendo = false; actualizarBloqueo(); ocupadoBuild(false);
+      btn.disabled = false; txt.textContent = 'Copia de seguridad';
+      mensaje('');
+      if (document.activeElement === document.body) btn.focus();
+    }
+  }
+  async function copiaSeguridad() {
+    let r = await pedirCopia();
+    while (r && !r.ok && r.data.elegir_carpeta) {
+      if (!(await elegirCarpetaCopias('Carpeta de las copias de seguridad', errTxt(r)
+        + ' Lo mejor es otro disco: una memoria USB, un disco externo o una unidad de red.'))) return;
+      r = await pedirCopia();
+    }
+    if (!r) return;
+    if (!r.ok) { await dialogo('No hay copia de seguridad', el('p', { text: errTxt(r) }), [{ texto: 'Cerrar', valor: 'si', cls: 'primario' }]); return; }
+    const d = r.data, motor = await motorDelProyecto();
+    const fich = (titulo, f) => el('div', { class: 'copia-fich' }, el('b', { text: titulo }), el('code', { text: f.ruta }),
+      el('span', { class: 'ayuda', text: tamanoLegible(f.bytes) + ' · ' + f.ficheros + (f.ficheros === 1 ? ' fichero' : ' ficheros') }));
+    const que = await dialogo('Copia de seguridad hecha', el('div', null,
+      d.misma_unidad && el('div', { class: 'caja-aviso', text: 'La copia está en la misma unidad que el proyecto: no te protege si falla el disco. Cambia la carpeta a otro disco.' }),
+      d.enlaces.length > 0 && el('div', { class: 'caja-aviso', text: 'No se ha copiado el contenido de estos enlaces a otras carpetas o ficheros: ' + d.enlaces.join(', ') }),
+      fich('Proyecto LaTeX: es el que se sube a Overleaf', d.principal),
+      d.extra && fich('Lo demás: historial de versiones, ficheros ocultos y auxiliares', d.extra),
+      avisosOverleaf(d.avisos),
+      el('b', { text: 'Para llevarlo a Overleaf' }), pasosOverleaf(motor),
+      el('b', { text: 'Para restaurar el proyecto' }),
+      el('p', { text: d.extra ? 'Extrae los dos ZIP en la misma carpeta, vacía, y ábrela desde la pantalla de proyectos.'
+        : 'Extrae el ZIP en una carpeta vacía y ábrela desde la pantalla de proyectos.' }),
+      el('p', { class: 'ayuda', text: 'No se copian la carpeta build, que se genera al compilar, ni las cachés.' })),
+    [{ texto: 'Cambiar carpeta', valor: 'cambiar' }, { texto: 'Cerrar', valor: 'si', cls: 'primario' }]);
+    if (que !== 'cambiar' || !(await elegirCarpetaCopias('Cambiar la carpeta de las copias', 'Las copias ya hechas se quedan donde están.'))) return;
+    const otra = await dialogo('Carpeta cambiada', el('p', { text: 'Las próximas copias se guardarán en la carpeta nueva.' }),
+      [{ texto: 'Cerrar', valor: false }, { texto: 'Hacer una copia ahora', valor: true, cls: 'primario' }]);
+    if (otra) copiaSeguridad();
+  }
+  $('btn-copia').addEventListener('click', copiaSeguridad);
 
   /* ===================== 12b. Interfaz: tema, paneles, separadores, barra de estado ===================== */
   // Tema claro/oscuro: el atributo ya lo puso el script inline de <head>
@@ -2448,6 +2521,7 @@
       { etq: 'Fichero abierto siguiente', tipo: 'Alt+AvPág', grupo: 'Ficheros', ic: 'i-fichero', run: () => ficheroVecino(1), ok: () => abiertos.size > 1 },
       { etq: 'Fichero abierto anterior', tipo: 'Alt+RePág', grupo: 'Ficheros', ic: 'i-fichero', run: () => ficheroVecino(-1), ok: () => abiertos.size > 1 },
       { etq: 'Guardar versión (git)', tipo: 'Acción', alias: 'commit', ic: 'i-git', run: clic('btn-version') },
+      { etq: 'Copia de seguridad del proyecto', tipo: 'Acción', alias: 'backup', ic: 'i-copia', run: clic('btn-copia'), ok: () => !$('btn-copia').disabled },
       { etq: 'Tabla desde CSV/Excel…', tipo: 'Acción', ic: 'i-tabla', run: clic('btn-tabla') },
       { etq: 'Figura desde script…', tipo: 'Acción', ic: 'i-grafica', run: clic('btn-figura') },
       { etq: 'Importar PNG…', tipo: 'Acción', ic: 'i-imagen', run: clic('btn-png') },
@@ -2469,6 +2543,7 @@
       { etq: 'Ir al error siguiente', tipo: 'F8', grupo: 'Compilar y PDF', ic: 'i-alerta', run: () => irAProblema(1) },
       { etq: 'Atajos de teclado', tipo: 'F1', grupo: 'Ventana', ic: 'i-lista', run: abrirAtajos },
       { etq: 'Cambiar de proyecto o crear uno nuevo', tipo: 'Acción', ic: 'i-carpeta', run: clic('btn-proyectos') },
+      { etq: 'Abrir un proyecto desde un ZIP…', tipo: 'Acción', alias: 'importar overleaf', ic: 'i-zip', run: abrirZip },
       { etq: 'Esquema del documento', tipo: 'Navegar', ic: 'i-esquema', run: verLTab('esquema') },
       { etq: 'Pendientes del proyecto', tipo: 'Navegar', alias: 'todo todos', ic: 'i-todo', run: verLTab('todos') },
       { etq: 'Ficheros', tipo: 'Navegar', ic: 'i-carpeta', run: verLTab('ficheros') },
@@ -2973,14 +3048,15 @@
   }
 
   // Al cambiar de proyecto se recarga la página: nada del anterior queda en memoria
-  async function irAProyecto(url, cuerpo) {
+  // alAbrir(datos): qué dejar anotado antes de recargar
+  async function irAProyecto(url, cuerpo, alAbrir) {
     if (INI.ocupado) return { ok: false, data: { error: 'Espera un momento.' } };
     if (PROYECTO && !(await guardarSiSucio())) return { ok: false, data: { error: 'Hay cambios sin guardar en el proyecto abierto. Resuélvelos antes de cambiar.' } };
     if (PROYECTO) { guardarPosPdf(); guardarSesion(); }
     INI.ocupado = true; $('btn-ini-crear').disabled = true;
     dejarChat();   // antes de cambiar: después el servidor ya no atiende a este proyecto
     const r = await api('POST', url, cuerpo);
-    if (r.ok) { location.reload(); return r; }
+    if (r.ok) { if (alAbrir) alAbrir(r.data); location.reload(); return r; }
     INI.ocupado = false; $('btn-ini-crear').disabled = false;
     return r;
   }
@@ -3013,6 +3089,54 @@
       alPulsar: () => { if (inp.value.trim()) return true; errorDialogo('Indica la carpeta.'); return false; } }]);
     return v ? inp.value.trim() : null;
   }
+  // --- Abrir ZIP: el servidor lo lee del disco y crea un proyecto nuevo. El aviso final se muestra tras recargar la página
+  const CLAVE_ZIP = 'editor_zip_abierto';
+  const noSeAbre = (txt) => dialogo('No se puede abrir el ZIP', el('p', { text: txt }), [{ texto: 'Cerrar', valor: 'si', cls: 'primario' }]);
+  async function abrirZip() {
+    if (INI.ocupado || (PROYECTO && !(await guardarSiSucio()))) return;
+    const btn = $('btn-ini-zip');
+    btn.disabled = true;
+    const z = await api('POST', '/api/elegir_zip');
+    btn.disabled = false;
+    if (!z.ok) { await noSeAbre(errTxt(z)); return; }
+    if (!z.data.ruta) return;   // ha cerrado la ventana sin elegir
+    const cuerpo = { ruta: z.data.ruta };
+    const abrir = () => irAProyecto('/api/zip_abrir', cuerpo, (d) => sessionStorage.setItem(CLAVE_ZIP, JSON.stringify(d)));
+    const inp = el('input', { type: 'text', id: 'zip-nombre', autocomplete: 'off', spellcheck: 'false', maxlength: 60 });
+    inp.value = z.data.nombre;
+    let varios = null;
+    await dialogo('Abrir ZIP', el('div', null,
+      el('p', { class: 'zip-ruta', text: z.data.ruta }),
+      el('label', { class: 'campo' }, 'Nombre del proyecto', inp),
+      el('p', { class: 'ayuda zip-ruta', text: 'Se creará un proyecto nuevo en ' + z.data.destino + '\\. El ZIP no se modifica.' }),
+      el('div', { class: 'caja-aviso', text: 'Compilar un proyecto ejecuta el código que contiene. Al abrirlo no se compila. Compílalo solo si te fías de quien lo ha creado.' })),
+    [{ texto: 'Cancelar', valor: 'no' }, { texto: 'Abrir', valor: 'si', cls: 'primario', alPulsar: async () => {
+      cuerpo.nombre = inp.value.trim();
+      if (!cuerpo.nombre) { errorDialogo('Escribe el nombre del proyecto.'); return false; }
+      errorDialogo('');
+      const r = await abrir();
+      if (r.ok) return true;
+      if (r.data.elegir_principal) { varios = r.data.elegir_principal; return true; }
+      errorDialogo(errTxt(r));
+      return false;
+    } }]);
+    if (!varios) return;
+    cuerpo.principal = await elegirPrincipal(varios);
+    if (!cuerpo.principal) return;
+    const r = await abrir();
+    if (!r.ok) await noSeAbre(errTxt(r));
+  }
+  async function avisarZipAbierto() {
+    let d = null;
+    try { d = JSON.parse(sessionStorage.getItem(CLAVE_ZIP)); } catch (e) { /* ilegible: no hay nada que contar */ }
+    sessionStorage.removeItem(CLAVE_ZIP);
+    if (!d || d.id !== PROYECTO) return;
+    if (!d.descartados) { mensaje('Proyecto creado en ' + d.ruta); return; }
+    await dialogo('Proyecto creado', el('div', null, el('p', { class: 'zip-ruta', text: 'Está en ' + d.ruta }),
+      el('p', { text: (d.descartados === 1 ? 'Se ha descartado 1 fichero oculto o de sistema.' : 'Se han descartado ' + d.descartados + ' ficheros ocultos o de sistema.')
+        + ' Por seguridad, de un ZIP no se abren, y tampoco su historial de git.' })),
+    [{ texto: 'Cerrar', valor: 'si', cls: 'primario' }]);
+  }
   async function anadirPlantilla() {
     const ruta = await pedirCarpeta('Usar una carpeta como plantilla',
       'Debe tener un documento LaTeX. Quedará como plantilla predeterminada. La carpeta no se modifica: cada proyecto nuevo empieza con una copia de todo su contenido.', 'Añadir plantilla');
@@ -3034,6 +3158,7 @@
       const ruta = await pedirCarpeta('Abrir un proyecto', 'La carpeta que contiene el documento LaTeX. Los ficheros de la compilación se guardan en su subcarpeta build.', 'Abrir');
       if (ruta) abrirProyecto(ruta);
     });
+    $('btn-ini-zip').addEventListener('click', abrirZip);
     $('btn-ini-plantilla').addEventListener('click', anadirPlantilla);
     $('ini-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -3236,6 +3361,7 @@
     refrescarMeta();
     await restaurarSesion();
     if (!state.path && !state.tesis && state.principal) await openFile(state.principal);
+    await avisarZipAbierto();
     const pend = ficherosConBorrador().filter((p) => p !== state.path);
     if (pend.length && $('modal-fondo').hidden) {
       const elec = await dialogo('Hay texto que no llegó a guardarse',

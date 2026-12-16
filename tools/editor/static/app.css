@@ -128,10 +128,10 @@ a { color: var(--acento); }
 }
 #cabecera button { flex: none; background: transparent; color: var(--texto-2); padding: 0 10px; }
 #cabecera button.solo-icono { padding: 0; }
-/* Por debajo de 1100 px «Descargar LaTeX» queda solo con el icono, del tamaño de los solo-icono */
+/* Por debajo de 1100 px «Descargar LaTeX» y «Copia de seguridad» quedan solo con el icono, del tamaño de los solo-icono */
 @media (max-width: 1100px) {
-  #cabecera #btn-zip { padding: 0; width: var(--h-control); justify-content: center; }
-  #cabecera #btn-zip span { display: none; }
+  #cabecera :is(#btn-zip, #btn-copia) { padding: 0; width: var(--h-control); justify-content: center; }
+  #cabecera :is(#btn-zip, #btn-copia) span { display: none; }
 }
 #cabecera button:hover:not(:disabled) { background: var(--superficie); color: var(--texto); }
 .logo { width: 24px; height: 24px; flex: none; }
@@ -159,6 +159,7 @@ a { color: var(--acento); }
 .ini-cols { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); align-items: start; }
 .ini-cols section { background: var(--superficie); border: 1px solid var(--borde-suave); border-radius: var(--r2); padding: var(--s5); min-width: 0; }
 .ini-cols h2 { font-size: var(--fs-4); margin: 0 0 var(--s3); }
+#btn-ini-abrir { margin: 0 var(--s1) var(--s1) 0; }
 #ini-recientes { margin: 0 calc(-1 * var(--s2)) var(--s3); }
 .ini-fila { display: flex; align-items: center; gap: var(--s1); border-radius: var(--r1); }
 .ini-fila:hover { background: var(--superficie-2); }
@@ -402,6 +403,11 @@ kbd { font: 600 var(--fs-1)/1 var(--font-mono); color: var(--texto); background:
 .entrada .donde { font-family: var(--font-mono); font-size: var(--fs-1); white-space: nowrap; }
 
 .caja-bloqueo { background: var(--error-bg); border: 1px solid var(--error-borde); color: var(--error); border-radius: var(--r1); padding: var(--s2) var(--s3); margin: var(--s2) 0; white-space: pre-wrap; }
+.caja-aviso { background: var(--aviso-bg); border: 1px solid var(--aviso-borde); color: var(--aviso); border-radius: var(--r1); padding: var(--s2) var(--s3); margin: var(--s2) 0; overflow-wrap: anywhere; }
+.zip-ruta { overflow-wrap: anywhere; }
+.copia-fich { margin: 0 0 var(--s3); }
+.copia-fich code { display: block; overflow-wrap: anywhere; font: var(--fs-1)/1.5 var(--font-mono); color: var(--texto-2); }
+.caja-aviso ul { margin: 0; padding-left: var(--s4); font-size: var(--fs-1); }
 .ayuda { color: var(--texto-2); font-size: var(--fs-1); }
 
 /* ===== Barra de estado ===== */

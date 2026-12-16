@@ -41,7 +41,9 @@ from build import copiar, pdf_completo  # noqa: E402
 from trabajo_win import Trabajo  # noqa: E402
 import capitulos  # noqa: E402
 import chat  # noqa: E402
+import copia_seguridad  # noqa: E402
 import historial  # noqa: E402
+import importar_zip  # noqa: E402
 import motor  # noqa: E402
 import proyectos  # noqa: E402
 import synctex  # noqa: E402
@@ -868,6 +870,14 @@ def api_synctex_editar(q):
                    if generado else "No se encuentra el código de ese punto del PDF.")
 
 
+COPIA_LOCK = threading.Lock()   # una copia de seguridad cada vez; ocupa tambien BUILD_LOCK y FILE_LOCK
+
+
+def ocupado(texto):
+    """Motivo por el que BUILD_LOCK no esta libre."""
+    return "Hay una copia de seguridad en curso. Espera a que termine." if COPIA_LOCK.locked() else texto
+
+
 def ubicar(claves, comandos, mensaje):
     """Claves indefinidas -> [{fichero, linea, mensaje}], una por cada uso en los .tex."""
     res = []
@@ -895,7 +905,7 @@ def api_build(body):
             raise ApiError(400, "solo se puede compilar un capitulo o apendice existente")
         only = r[:-4]
     if not BUILD_LOCK.acquire(blocking=False):
-        raise ApiError(409, "Ya hay una compilación en curso")
+        raise ApiError(409, ocupado("Ya hay una compilación en curso"))
     try:
         Compilacion.empezar()
         status_f = ROOT / "build" / "status.json"
@@ -930,7 +940,7 @@ def api_build(body):
 def api_word():
     """Exporta a build/tesis.docx con los numeros de la ultima compilacion. -> {ok, avisos, fichero}"""
     if not BUILD_LOCK.acquire(blocking=False):
-        raise ApiError(409, "Hay una compilación en curso")
+        raise ApiError(409, ocupado("Hay una compilación en curso"))
     try:
         Compilacion.empezar()
         rc, out, err = py_tool("exportar_word.py", "--json", timeout=600, al_arrancar=Compilacion.arrancada)
@@ -1012,7 +1022,7 @@ def abrir_proyecto(carpeta, principal):
     with _uso:
         if not (ABIERTO and ROOT == carpeta and PRINCIPAL == principal):
             if BUILD_LOCK.locked():
-                raise ApiError(409, "Hay una compilación en curso. Espera a que termine o cancélala.")
+                raise ApiError(409, ocupado("Hay una compilación en curso. Espera a que termine o cancélala."))
             if not _uso.wait_for(lambda: _en_uso == 0, 5):
                 raise ApiError(409, "Hay una operación en marcha en el proyecto abierto. Espera a que termine.")
             ROOT, PRINCIPAL, ABIERTO = carpeta, principal, True
@@ -1035,7 +1045,7 @@ def api_proyecto_abrir(b):
 
 def api_proyecto_nuevo(b):
     if BUILD_LOCK.locked():
-        raise ApiError(409, "Hay una compilación en curso. Espera a que termine o cancélala.")
+        raise ApiError(409, ocupado("Hay una compilación en curso. Espera a que termine o cancélala."))
     with editar_config() as cfg:
         carpeta, principal = proyectos.crear(cfg, b.get("nombre"), b.get("plantilla"))
         proyectos.apuntar(cfg, carpeta, principal)
@@ -1065,17 +1075,50 @@ def api_plantilla(b):
 _selector = threading.Lock()
 
 
-def api_elegir_carpeta():
-    """Ventana de Windows para elegir carpeta: el navegador no puede dar rutas completas."""
+def _ventana(orden, aviso):
+    """Ventana de Windows para elegir carpeta o fichero: el navegador no puede dar rutas completas."""
     if not _selector.acquire(blocking=False):
-        raise ApiError(409, "Ya hay una ventana abierta para elegir carpeta.")
+        raise ApiError(409, "Ya hay una ventana abierta para elegir carpeta o fichero.")
     try:
-        rc, out, err = run_proc(proyectos.orden_selector(), 600, cwd=APP, vincular=True)
+        rc, out, err = run_proc(orden, 600, cwd=APP, vincular=True)
         if rc != 0:
-            raise ApiError(500, "No se pudo abrir la ventana. Escribe la ruta a mano.")
+            raise ApiError(500, aviso)
         return {"ruta": os.path.normpath(out.strip()) if out.strip() else None}
     finally:
         _selector.release()
+
+
+def api_elegir_carpeta():
+    return _ventana(proyectos.orden_selector(), "No se pudo abrir la ventana. Escribe la ruta a mano.")
+
+
+def api_elegir_zip():
+    """-> {ruta, nombre propuesto, destino}; ruta es None si se cancela."""
+    r = _ventana(proyectos.orden_selector_zip(), "No se pudo abrir la ventana para elegir el ZIP.")
+    if r["ruta"]:
+        try:
+            importar_zip.comprobar_zip(r["ruta"])
+        except proyectos.Fallo as e:
+            raise ApiError(400, str(e))
+        r.update(nombre=importar_zip.nombre_propuesto(r["ruta"]), destino=str(proyectos.DESTINO))
+    return r
+
+
+def api_zip_abrir(b):
+    """Crea un proyecto con el contenido de un ZIP y lo abre. No lo compila."""
+    if BUILD_LOCK.locked():
+        raise ApiError(409, ocupado("Hay una compilación en curso. Espera a que termine o cancélala."))
+    try:
+        carpeta, principal, descartados = importar_zip.importar(b.get("ruta"), b.get("nombre"), b.get("principal"))
+    except proyectos.Fallo as e:
+        raise ApiError(409 if e.extra else 400, str(e), **e.extra)
+    with editar_config() as cfg:
+        proyectos.apuntar(cfg, carpeta, principal)
+    try:
+        res = abrir_proyecto(carpeta, principal)
+    except ApiError as e:
+        raise ApiError(e.code, f"El proyecto «{carpeta.name}» ya está creado y aparece en la lista, pero no se ha abierto. {e.msg}")
+    return {**res, "nombre": carpeta.name, "ruta": str(carpeta), "descartados": descartados}
 
 
 # ------------------------------------------------------------ endpoints
@@ -1097,6 +1140,12 @@ def api_filestat(q):
 
 
 FILE_LOCK = threading.Lock()   # comprobar el hash y escribir debe ser una sola operacion
+
+
+def con_ficheros(f, *args):
+    """Ejecuta algo que cambia ficheros del proyecto sin guardados ni copias de seguridad a la vez."""
+    with FILE_LOCK:
+        return f(*args)
 
 
 def _ruta_editable(b):
@@ -1167,7 +1216,7 @@ def api_copia(b):
 def _estructura(cambio):
     """Ejecuta un cambio de capitulos.py sin guardados ni compilaciones a la vez."""
     if not BUILD_LOCK.acquire(blocking=False):
-        raise ApiError(409, "Hay una compilación en curso. Espera a que termine.")
+        raise ApiError(409, ocupado("Hay una compilación en curso. Espera a que termine."))
     try:
         with FILE_LOCK:
             return cambio()
@@ -1233,16 +1282,51 @@ def api_motor(b):
 
 
 def zip_proyecto():
-    """Fuentes del proyecto, sin build/, historial ni la app."""
+    """Fuentes del proyecto en formato Overleaf, sin build/, historial ni la app. -> (ZIP, avisos)"""
     try:
-        lista = proyectos.a_copiar(ROOT)
+        lista = proyectos.para_overleaf(ROOT)
     except proyectos.Fallo:
         raise ApiError(413, "El proyecto es demasiado grande para un ZIP (máximo: 5000 ficheros y 500 MB).")
     s = io.BytesIO()
     with zipfile.ZipFile(s, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
         for rel in lista:
-            z.write(ROOT / rel, f"{ROOT.name}/{rel.as_posix()}")
-    return s.getvalue()
+            z.write(ROOT / rel, rel.as_posix())
+        tamanos = [(i.filename, i.file_size) for i in z.infolist()]
+    return s.getvalue(), proyectos.avisos_overleaf(tamanos, s.tell())
+
+
+def _destino_copias(ruta):
+    try:
+        return copia_seguridad.comprobar_destino(ruta, ROOT)
+    except proyectos.Fallo as e:
+        raise ApiError(409, str(e), elegir_carpeta=True)
+
+
+def api_copia_carpeta(b):
+    """Recuerda la carpeta de las copias de seguridad. No hace ninguna copia."""
+    destino = _destino_copias(b.get("ruta"))
+    with editar_config() as cfg:
+        cfg["carpeta_copias"] = str(destino)
+    return {"carpeta": str(destino)}
+
+
+def api_copia_seguridad():
+    """Copia en la carpeta recordada. 409 con elegir_carpeta si no hay o no sirve: nunca usa otra."""
+    if not COPIA_LOCK.acquire(blocking=False):
+        raise ApiError(409, "Ya hay una copia de seguridad en curso")
+    try:
+        destino = _destino_copias(leer_config().get("carpeta_copias"))
+        if not BUILD_LOCK.acquire(blocking=False):   # una compilacion puede crear ficheros fuera de build/
+            raise ApiError(409, "Hay una compilación en curso. Haz la copia cuando termine.")
+        try:
+            with FILE_LOCK:
+                return copia_seguridad.copiar(ROOT, destino)
+        except proyectos.Fallo as e:
+            raise ApiError(500, str(e))
+        finally:
+            BUILD_LOCK.release()
+    finally:
+        COPIA_LOCK.release()
 
 
 def api_respaldo(b):
@@ -1351,7 +1435,7 @@ def api_figure(b):
         if rc != 0 or not pdf.is_file():
             raise ApiError(500, f"el script falló (código {rc})" if rc else "el script no generó el PDF",
                            salida=salida, stdout=so[-2000:], stderr=se[-2000:])
-        write_atomic(out, pdf.read_bytes())
+        con_ficheros(write_atomic, out, pdf.read_bytes())
     ref = f"{sub}{nombre}" if es_tesis() else rel[:-4]   # la tesis tiene \\graphicspath{{figuras/}}
     ins = (f"\\begin{{figure}}[htbp]\n  \\centering\n"
            f"  \\includegraphics[width=\\linewidth]{{{ref}}}\n"
@@ -1620,7 +1704,7 @@ def api_git_commit(b):
 
 # ------------------------------------------------------------ HTTP
 SIN_PROYECTO = {"/api/inicio", "/api/config", "/api/proyecto_abrir", "/api/proyecto_nuevo", "/api/proyecto_olvidar",
-                "/api/plantilla", "/api/elegir_carpeta"}   # funcionan sin proyecto abierto
+                "/api/plantilla", "/api/elegir_carpeta", "/api/elegir_zip", "/api/zip_abrir"}   # funcionan sin proyecto abierto
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1776,6 +1860,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/proyecto_olvidar": lambda: api_proyecto_olvidar(b),
             "/api/plantilla": lambda: api_plantilla(b),
             "/api/elegir_carpeta": api_elegir_carpeta,
+            "/api/elegir_zip": api_elegir_zip,
+            "/api/zip_abrir": lambda: api_zip_abrir(b),
         }.get(p, lambda: None)()
 
     def _error_permiso(self, e):
@@ -1791,7 +1877,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, word_exportado(),
                               "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
         if metodo == "GET" and p == "/api/zip":
-            return self._send(200, zip_proyecto(), "application/zip")
+            datos, avisos = zip_proyecto()
+            return self._send(200, datos, "application/zip", {"X-Avisos": json.dumps(avisos)})   # solo ASCII
         if metodo == "GET" and p == "/api/recurso":
             datos, ctype = recurso_bytes(q)
             return self._send(200, datos, ctype, {"X-Content-Type-Options": "nosniff"})
@@ -1810,7 +1897,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/filestat": lambda: api_filestat(q),
                 "/api/historial": lambda: api_historial(q),
                 "/api/historial_ver": lambda: api_historial_ver(q),
-                "/api/git_cambios": api_git_cambios,
+                "/api/git_cambios": lambda: con_ficheros(api_git_cambios),   # git status reescribe el indice
                 "/api/pdf_info": lambda: {"pdf": info_pdf()},
                 "/api/synctex_ver": lambda: api_synctex_ver(q),
                 "/api/synctex_editar": lambda: api_synctex_editar(q),
@@ -1830,11 +1917,13 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/word": api_word,
                 "/api/check_refs": api_check_refs,
                 "/api/sumatra": api_sumatra,
-                "/api/table": lambda: api_table(b),
+                "/api/table": lambda: con_ficheros(api_table, b),
                 "/api/figure": lambda: api_figure(b),
-                "/api/import_png": lambda: api_import_png(b),
-                "/api/git_commit": lambda: api_git_commit(b),
-                "/api/git_iniciar": api_git_iniciar,
+                "/api/import_png": lambda: con_ficheros(api_import_png, b),
+                "/api/git_commit": lambda: con_ficheros(api_git_commit, b),
+                "/api/git_iniciar": lambda: con_ficheros(api_git_iniciar),
+                "/api/copia_carpeta": lambda: api_copia_carpeta(b),
+                "/api/copia_seguridad": api_copia_seguridad,
                 "/api/chat_cancelar": chat.Charla.cancelar,
             }.get(p, lambda: None)()
         return None

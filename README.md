@@ -68,6 +68,7 @@ La primera compilación puede tardar, porque MiKTeX descarga los paquetes que ne
 ![Pantalla de proyectos](docs/img/proyectos.png)
 
 - Abre un proyecto reciente o cualquier carpeta que contenga un documento LaTeX.
+- Abre un proyecto completo desde un ZIP de Overleaf o de otro editor LaTeX.
 - Crea proyectos desde «Documento básico» o desde una carpeta tuya, y elige la plantilla predeterminada. La plantilla se copia y no se modifica.
 - Compila `main.tex` o el documento principal que indiques, con LuaLaTeX, XeLaTeX o pdfLaTeX. La bibliografía puede ser de biblatex o de BibTeX.
 - Si hay una carpeta `capitulos`, organiza el proyecto por capítulos, con sus figuras, tablas y siglas.
@@ -125,7 +126,7 @@ El menú «Más acciones» reúne el resto:
 
 ### Llevar el proyecto a Overleaf
 
-El botón **Descargar LaTeX**, en la cabecera, descarga el proyecto completo en un ZIP, sin los ficheros de compilación. Al terminar indica cómo subirlo a Overleaf y qué compilador elegir. Detalles en la [guía de uso](docs/USO.md#llevar-el-proyecto-a-overleaf-u-otro-editor).
+El botón **Descargar LaTeX**, en la cabecera, descarga el proyecto completo en un ZIP que se puede subir tal cual, sin los ficheros de compilación. Al terminar indica cómo subirlo a Overleaf y qué compilador elegir, y avisa si se supera algún límite de Overleaf. Detalles en la [guía de uso](docs/USO.md#llevar-el-proyecto-a-overleaf-u-otro-editor).
 
 ### PDF integrado
 
@@ -140,6 +141,7 @@ El botón **Descargar LaTeX**, en la cabecera, descarga el proyecto completo en 
 - **Copias automáticas** al guardar, como mucho una cada 10 minutos.
 - **Guardar versión** crea un commit local de Git con los ficheros que marques. La aplicación nunca hace `git push`.
 - **Historial** reúne las dos, marca los cambios palabra a palabra y permite restaurar un fichero. Restaurar se deshace con Ctrl+Z.
+- **Copia de seguridad** guarda todo el proyecto, con fecha y hora, en la carpeta que elijas, mejor en otro disco. [Cómo se restaura](docs/USO.md#copia-de-seguridad).
 - **Avisos.** Si el fichero cambia en el disco o no se puede guardar, la aplicación avisa y conserva tu texto.
 
 ### Tablas y figuras
@@ -198,7 +200,7 @@ F1 los muestra todos dentro de la aplicación.
 - Solo se ha probado en Windows 11 con Python 3.13 y MiKTeX 25.12.
 - Es para una sola persona en un solo equipo. No hay edición compartida.
 - Solo hay un proyecto abierto a la vez.
-- Las copias automáticas están en el mismo disco, así que no sustituyen a una copia de seguridad.
+- Las copias automáticas están en el mismo disco, así que no sustituyen a una copia de seguridad. Esta se hace a mano, con su botón.
 - Compilar un documento o ejecutar un script de figura es ejecutar código. Abre solo los que sean de confianza.
 
 ## Más documentación

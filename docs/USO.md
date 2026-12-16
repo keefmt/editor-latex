@@ -7,6 +7,7 @@
 Al arrancar aparece la pantalla de proyectos. Desde ella puedes:
 
 - **Abrir** un proyecto reciente u otra carpeta que contenga un documento LaTeX.
+- **Abrir ZIP…** crea un proyecto nuevo con el contenido de un ZIP. Ver [Abrir un ZIP](#abrir-un-zip).
 - **Crear** un proyecto con una plantilla: «Documento básico» o cualquier carpeta tuya. La plantilla se copia y no se modifica. Puedes marcar una como predeterminada.
 
 Para volver a esta pantalla, pulsa el nombre del proyecto, arriba a la izquierda.
@@ -82,13 +83,27 @@ El menú «Más acciones» (tres puntos) incluye:
 
 ## Llevar el proyecto a Overleaf u otro editor
 
-**Descargar LaTeX**, en la cabecera, guarda los cambios y descarga el proyecto en un ZIP: textos, figuras y bibliografía, sin los ficheros de compilación ni el historial de git. En ventanas estrechas el botón muestra solo el icono.
+**Descargar LaTeX**, en la cabecera, guarda los cambios y descarga el proyecto en un ZIP: textos, figuras y bibliografía, sin los ficheros de compilación, los ocultos ni el historial de git. El documento principal queda en la raíz del ZIP, como pide Overleaf. En ventanas estrechas el botón muestra solo el icono.
 
 1. En Overleaf, crea un proyecto con **Upload Project** y elige el ZIP.
 2. En los ajustes del proyecto, pon **Compiler** en el motor que indica la aplicación al descargar. Suele ser LuaLaTeX; Overleaf usa pdfLaTeX si no lo cambias.
 3. Si el documento principal no es `main.tex`, elígelo en **Main document**.
 
+La aplicación avisa si el proyecto supera un [límite de Overleaf](https://docs.overleaf.com/getting-started/free-and-premium-plans/plan-limits) e indica los ficheros más grandes: 2000 ficheros, 50 MB por fichero o por el ZIP, 2 MB por fichero de texto o 7 MB de texto en total. El ZIP se crea igualmente.
+
 En otro editor, descomprime el ZIP y compila el documento principal con ese mismo motor. Es una copia: los cambios hechos fuera no vuelven a la aplicación.
+
+## Abrir un ZIP
+
+**Abrir ZIP…**, en la pantalla de proyectos o desde Ctrl+K, crea un proyecto con un ZIP de Overleaf, de esta aplicación o de otro editor LaTeX.
+
+1. Elige el fichero. El ZIP no se modifica.
+2. Cambia el nombre del proyecto si quieres. No puede coincidir con uno que ya exista.
+3. Si hay varios documentos principales, elige el que se compila.
+
+El proyecto se crea junto a los demás y se abre, pero no se compila. **Compilar un proyecto ejecuta el código que contiene:** hazlo solo si te fías de su autor.
+
+Por seguridad se descartan los ficheros ocultos, incluido el historial de git, salvo `.latexmkrc` y `.gitignore`. La aplicación indica cuántos. Un ZIP con rutas peligrosas, enlaces, contraseña o nombres que Windows no admite se rechaza entero. El máximo es de 5000 ficheros y 500 MB.
 
 ## Historial y versiones
 
@@ -99,7 +114,27 @@ Hay dos formas de conservar versiones:
 
 El botón **Historial** muestra las dos para el fichero abierto y marca los cambios palabra a palabra. **Restaurar esta versión** cambia solo ese fichero y guarda antes una copia del texto actual. Se puede deshacer con Ctrl+Z.
 
-Las copias están en tu mismo disco. Guarda además una copia de seguridad en otro sitio.
+Las dos están en tu mismo disco. Para tener otra fuera de él, usa la copia de seguridad.
+
+## Copia de seguridad
+
+**Copia de seguridad**, en la cabecera o desde Ctrl+K, guarda los cambios y copia todo el proyecto en la carpeta que elijas. La primera vez pregunta cuál y después la recuerda para todos los proyectos. Elige otro disco: si la carpeta está en la misma unidad que el proyecto, la aplicación avisa de que no protege ante un fallo del disco.
+
+Cada copia tiene la fecha y la hora en el nombre y consta de dos ficheros:
+
+| Fichero | Contenido |
+|---|---|
+| `proyecto_AAAAMMDD-HHMMSS.zip` | El proyecto LaTeX. Es el que se sube a Overleaf |
+| `proyecto_AAAAMMDD-HHMMSS_extra.zip` | Lo demás: el historial de git, los ficheros ocultos, los auxiliares y las carpetas vacías |
+
+Si no hay nada más que copiar, el segundo no se crea. No se copian la carpeta `build`, que se genera al compilar, ni las cachés. Tampoco el contenido de los enlaces a otras carpetas; si los hay, la aplicación los enumera.
+
+**Para restaurar el proyecto**, extrae los dos ZIP en la misma carpeta, vacía, y ábrela con **Abrir otra carpeta…**. Si solo necesitas el documento, usa **Abrir ZIP…** con el primero.
+
+- Las copias anteriores no se borran ni se sobrescriben. Borra a mano las que no necesites.
+- Si un fichero no se puede leer o falta espacio, no queda ninguna copia a medias y la aplicación explica la causa.
+- Durante la copia no se puede escribir ni compilar.
+- Si la carpeta no está disponible, por ejemplo porque has quitado la memoria USB, la aplicación lo dice y permite elegir otra.
 
 ## Tablas y figuras
 

@@ -53,6 +53,8 @@
     <symbol id="i-reloj" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.2 1.4"/></symbol>
     <symbol id="i-lapiz" viewBox="0 0 16 16"><path d="M3 13l.7-2.9 7-7 2.2 2.2-7 7z"/></symbol>
     <symbol id="i-descargar" viewBox="0 0 16 16"><path d="M8 2.5v7.5M4.8 7L8 10.2 11.2 7M3 13.5h10"/></symbol>
+    <symbol id="i-copia" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="3.5" rx="1"/><path d="M3 6v6.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6M6.5 9h3"/></symbol>
+    <symbol id="i-zip" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3M7 6.5h1.5M7 8.5h1.5M7 10.5h1.5v1.5H7z"/></symbol>
     <symbol id="i-izq" viewBox="0 0 16 16"><path d="M10 3.5L5.5 8l4.5 4.5"/></symbol>
     <symbol id="i-der" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5"/></symbol>
     <symbol id="i-puntos" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.1" fill="currentColor"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor"/></symbol>
@@ -74,6 +76,7 @@
   <button id="btn-historial" title="Versiones anteriores del fichero abierto: comparar y restaurar"><svg class="icono"><use href="#i-reloj"/></svg>Historial</button>
   <button id="btn-zip" title="Descarga el proyecto completo en un ZIP para abrirlo en Overleaf u otro editor LaTeX" aria-label="Descargar LaTeX"><svg class="icono"><use href="#i-descargar"/></svg><span>Descargar LaTeX</span></button>
   <button id="btn-version" title="Guarda una versión local de los ficheros que elijas (git, sin push)"><svg class="icono"><use href="#i-git"/></svg>Guardar versión</button>
+  <button id="btn-copia" title="Guarda una copia de seguridad de todo el proyecto, con fecha y hora, en la carpeta que elijas" aria-label="Copia de seguridad"><svg class="icono"><use href="#i-copia"/></svg><span>Copia de seguridad</span></button>
   <button id="btn-concentrar" class="solo-icono" title="Modo concentración (Alt+3)" aria-label="Modo concentración (Alt+3)"><svg class="icono"><use href="#i-concentrar"/></svg></button>
   <button id="btn-tema" class="solo-icono" title="Cambiar tema claro/oscuro" aria-label="Cambiar tema claro/oscuro"><svg class="icono"><use id="icono-tema" href="#i-luna"/></svg></button>
 </header>
@@ -280,6 +283,7 @@
         <h2 id="ini-h-rec">Abrir</h2>
         <div id="ini-recientes"></div>
         <button id="btn-ini-abrir"><svg class="icono"><use href="#i-carpeta"/></svg>Abrir otra carpeta…</button>
+        <button id="btn-ini-zip" title="Crea un proyecto con el contenido de un ZIP de Overleaf, de esta aplicación o de otro editor LaTeX"><svg class="icono"><use href="#i-zip"/></svg>Abrir ZIP…</button>
       </section>
       <section aria-labelledby="ini-h-nuevo">
         <h2 id="ini-h-nuevo">Crear</h2>

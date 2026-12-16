@@ -32,6 +32,8 @@ Las herramientas se ejecutan como procesos aparte. Si se cierra el servidor dura
 | `tools\trabajo_win.py` | Agrupa procesos en Windows para detenerlos juntos |
 | `tools\editor\server.py` | Servidor y API |
 | `tools\editor\proyectos.py` | Proyectos y plantillas |
+| `tools\editor\copia_seguridad.py` | Copia de seguridad en dos ZIP |
+| `tools\editor\importar_zip.py` | Proyecto nuevo desde un ZIP, con las comprobaciones de seguridad |
 | `tools\editor\capitulos.py` | Crear y renombrar ficheros |
 | `tools\editor\motor.py` | Cambio entre LuaLaTeX y pdfLaTeX |
 | `tools\editor\historial.py` | Versiones y comparación |
@@ -47,7 +49,7 @@ La aplicación crea estos ficheros, que git ignora:
 
 | Ruta | Contenido |
 |---|---|
-| `tools\editor\config.json` | Proyectos recientes, plantillas propias e intérprete para las figuras |
+| `tools\editor\config.json` | Proyectos recientes, plantillas propias, intérprete para las figuras y carpeta de las copias de seguridad |
 | `tools\editor\.copias\` | Copias automáticas del historial |
 | `tools\editor\.respaldos\` | Versiones descartadas en un conflicto o una conversión (200 últimas) |
 | `build\`, en cada proyecto | Resultado de la compilación. `ultimo_ok.pdf` es el último PDF completo |
@@ -93,6 +95,14 @@ py tools\csv2booktabs.py datos.csv -o tabla.tex --label tab:datos
 - Las rutas se limitan al proyecto abierto, y `.git` no es accesible.
 - Cada petición indica su proyecto. Una pestaña de un proyecto anterior se rechaza con un 412 y no escribe nada.
 - La aplicación no usa servicios externos, salvo el chat si el usuario inicia sesión en él.
+
+### ZIP de proyectos
+
+- Todo ZIP de proyecto sale de `para_overleaf()`, en `proyectos.py`: el documento principal en la raíz y ningún fichero oculto. Los límites de Overleaf son constantes del mismo fichero.
+- `importar_zip.py` revisa todas las entradas antes de extraer nada y rechaza el ZIP entero si una es peligrosa. El tamaño se mide con los bytes extraídos, no con los que declara el ZIP.
+- Se extrae en una carpeta temporal que se renombra al final. Importar no compila ni ejecuta nada.
+- La copia de seguridad se escribe con nombres temporales, se relee con `testzip()` y solo entonces recibe su nombre. Si algo falla, borra lo suyo y nada más.
+- La copia ocupa `COPIA_LOCK`, `BUILD_LOCK` y `FILE_LOCK`, en ese orden. Una función nueva que cambie ficheros del proyecto debe usar `FILE_LOCK`; `con_ficheros()` lo hace.
 
 ### Chat
 
