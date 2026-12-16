@@ -29,7 +29,19 @@ Sin ellos la aplicación funciona, salvo la función indicada.
 | [SumatraPDF](https://www.sumatrapdfreader.org/download-free-pdf-viewer) | Abrir el PDF en una ventana aparte | 3.6.1 |
 | pytest (paquete de Python) | Ejecutar los tests | 8.4.2 |
 
-## Pasos
+## Instalación guiada
+
+Descarga la aplicación (paso 3) y ejecuta en su carpeta:
+
+```powershell
+.\instalar.cmd
+```
+
+Revisa el equipo y pregunta antes de instalar cada programa. Con `-Comprobar` solo revisa. `instalar.cmd` permite ejecutar `instalar.ps1` únicamente en esa ventana; no cambia la configuración de PowerShell.
+
+Si Windows muestra un aviso de seguridad al abrirlo, es porque el fichero se ha descargado de internet. Comprueba que procede de este repositorio antes de continuar.
+
+## Instalación manual
 
 ### 1. Python
 
@@ -83,20 +95,22 @@ git config --global user.name "Tu nombre"
 git config --global user.email "tu@correo.com"
 ```
 
-La ruta de SumatraPDF está escrita en el código y hay que adaptarla a tu equipo. Cambia la línea `SUMATRA = …` en estos dos ficheros:
+#### SumatraPDF
+
+El instalador no lo incluye, porque la aplicación ya muestra el PDF. Su ruta está escrita en el código y hay que adaptarla a tu equipo. Cambia la línea `SUMATRA = …` en estos dos ficheros:
 
 - `tools\build.py`
 - `tools\editor\server.py`
 
 ### 5. Arranque
 
-Desde la carpeta `editor-latex`:
+Haz doble clic en `abrir.cmd` o, desde la carpeta `editor-latex`, ejecuta:
 
 ```powershell
 py tools\editor.py
 ```
 
-Se abre el navegador. Deja la ventana de PowerShell abierta mientras trabajas; para cerrar la aplicación, pulsa Ctrl+C en ella.
+Se abre el navegador. Deja la ventana de la consola abierta mientras trabajas; para cerrar la aplicación, pulsa Ctrl+C en ella.
 
 | Opción | Efecto |
 |---|---|
@@ -117,12 +131,16 @@ Cierra la aplicación y ejecuta, en la carpeta `editor-latex`:
 git pull
 ```
 
+Si la descargaste en ZIP, no sirve `git pull`: descarga el ZIP nuevo y copia su contenido sobre la carpeta.
+
 Después vuelve a arrancarla. Si ya tenías la página abierta, recárgala con Ctrl+F5. Tus proyectos y tu configuración no cambian.
 
 ## Problemas frecuentes
 
 | Síntoma | Causa y solución |
 |---|---|
+| El instalador no encuentra un programa recién instalado | Cierra la ventana y repite el instalador |
+| El instalador dice que no hay `winget` | Instala los programas a mano con los enlaces de [Requisitos](#requisitos) |
 | «No se encuentra el ejecutable: lualatex» | MiKTeX no está instalado o no está en el `PATH`. Cierra PowerShell, ábrelo de nuevo y prueba `lualatex --version` |
 | «No se pudo abrir el puerto 8765» | La aplicación ya está abierta en otra ventana, o el puerto está ocupado. Usa `--port 8770` |
 | «token no válido» | La página es de un arranque anterior. Usa la dirección que aparece en PowerShell, que cambia cada vez |

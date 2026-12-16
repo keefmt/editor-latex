@@ -20,6 +20,9 @@ Las herramientas se ejecutan como procesos aparte. Si se cierra el servidor dura
 
 | Ruta | Función |
 |---|---|
+| `instalar.cmd`, `instalar.ps1` | Instalador guiado. `instalar.ps1` debe conservar la codificación UTF-8 con BOM |
+| `abrir.cmd` | Arranque con doble clic |
+| `docs\img\` | Capturas de la documentación |
 | `tools\editor.py` | Arranque |
 | `tools\build.py` | Compilación y lectura de errores |
 | `tools\check_refs.py` | Citas, etiquetas y siglas inexistentes |
