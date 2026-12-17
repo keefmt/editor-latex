@@ -140,7 +140,8 @@ Con Ctrl+F y Ctrl+H se busca y se reemplaza en el fichero abierto. Ctrl+K abre u
 - **Compilar con el panel plegado.** Si ocultas el panel del PDF, el botón «Compilar» aparece en la cabecera.
 - **El último PDF no se pierde.** Si la compilación falla, se sigue mostrando el último completo, con su hora.
 - **Cancelar.** Detiene una compilación en marcha.
-- **Diagnóstico del entorno.** Ctrl+K y «diagnóstico»: comprueba Python, LuaLaTeX, Biber, MiKTeX y Git, y explica cómo arreglar lo que falte. Solo lee, no instala nada. [Detalles](docs/USO.md#diagnóstico-del-entorno).
+- **Ajustes.** Tema, letra, ajuste de línea, tabulador, autoguardado, tiempo máximo de compilación, ruta de SumatraPDF, copias automáticas y vigilancia del `.bib` en una sola pantalla (Ctrl+K y «ajustes»), con un botón para que MiKTeX instale solo los paquetes que falten. [Detalles](docs/USO.md#ajustes).
+- **Diagnóstico del entorno.** Ctrl+K y «diagnóstico»: comprueba Python, LuaLaTeX, Biber, MiKTeX y Git, y explica cómo arreglar lo que falte. No instala nada; solo cambia MiKTeX si pulsas «Arreglar…» y lo confirmas. [Detalles](docs/USO.md#diagnóstico-del-entorno).
 
 El menú «Más acciones» reúne el resto:
 

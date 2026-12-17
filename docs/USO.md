@@ -50,6 +50,7 @@ Un fichero que no esté en UTF-8 se abre en solo lectura, con un botón para con
 
 - El botón del sol o la luna cambia entre el modo claro y el oscuro.
 - Desde Ctrl+K se cambian el tamaño de la letra del editor (de 13 a 18 px) y el ancho del renglón (80, 90 o 100 caracteres, o completo). Se recuerdan.
+- Todo esto, y más, también está en [Ajustes](#ajustes).
 - Los separadores entre paneles se arrastran para cambiar su ancho.
 - Si no hay ningún fichero abierto, el centro muestra una lista de ficheros por los que empezar.
 
@@ -155,11 +156,40 @@ Reglas de seguridad:
 - Si la versión nueva cambia `instalar.ps1`, `instalar.cmd` o `abrir.cmd`, te avisa de que ejecutes `instalar.cmd` otra vez. Nunca lo ejecuta por su cuenta.
 - Nunca hace `git push`.
 
+## Ajustes
+
+Reúne en un solo sitio lo que se puede cambiar sin tocar código. Se abre desde el botón de los deslizadores de la cabecera, desde Ctrl+K escribiendo «ajustes», desde el botón **Ajustes** de la ventana de atajos (F1) y desde el botón **Ajustes** de la pantalla de proyectos, también sin ningún proyecto abierto.
+
+| Ajuste | Qué cambia | Por defecto |
+|---|---|---|
+| Tema | Claro, oscuro o como el sistema operativo | Como el sistema |
+| Tamaño de letra | Letra del editor (de 13 a 18 px) | 14 px |
+| Ancho del texto | Ancho máximo del renglón | 90 caracteres |
+| Ajuste de línea | Partir las líneas largas en vez de desplazarse a la derecha | Activado |
+| Ancho del tabulador y sangría | Cuántos espacios ocupa un tabulador y cuántos añade la sangría automática | 4 y 2 |
+| Corrector ortográfico | El corrector del navegador dentro del editor | Activado |
+| Autoguardado y su espera | Guardar solo tras dejar de escribir; si lo apagas, guarda con Ctrl+S (el texto sigue a salvo como borrador) | Activado, 2,5 s |
+| Tiempo máximo de compilación | Cuánto puede durar cada paso (LuaLaTeX, Biber, glosarios) antes de detenerse | 300 s |
+| Ruta de SumatraPDF | El visor externo del menú de compilación; vacío es el que trae la aplicación | Vacío |
+| Copia automática de cada fichero | Cada cuánto se guarda una copia de un fichero en el Historial | 600 s |
+| Copias automáticas que se conservan siempre | Las más recientes; de las anteriores queda la última de cada día. Si bajas el número, las que sobren se borran en la próxima copia | 100 |
+| Vigilar el .bib cada | Cada cuánto se miran los cambios de Zotero u otro programa | 10 s |
+
+Con un proyecto abierto aparece también **Documento principal**: el `.tex` que se compila, si en la carpeta hay más de uno con `\documentclass` (si hay un `main.tex`, es siempre ese). Al cambiarlo se guarda lo pendiente y se recarga la página.
+
+**Guardar** comprueba los valores en el servidor: si uno no vale, dice por qué en español y no se guarda ninguno. Los cambios se notan al momento, sin reiniciar, y se recuerdan tras cerrar la aplicación: se guardan en `tools/editor/config.json`, en la clave `ajustes`, y solo los que difieren del valor por defecto. Sin ningún ajuste guardado, el editor funciona exactamente como antes de existir esta pantalla. El tema, la letra y el ancho que hubieras elegido antes se conservan: la primera vez pasan solos a Ajustes.
+
+**Restablecer valores por defecto** pide confirmación y deja todos los ajustes como vienen; no cambia el documento principal ni MiKTeX.
+
+**MiKTeX → Arreglar…** hace que MiKTeX descargue solo, sin preguntar, los paquetes que falten al compilar (si pregunta, la compilación se queda parada). Antes de hacer nada enseña la orden exacta, `initexmf --set-config-value [MPM]AutoInstall=1`, y solo la ejecuta si pulsas **Sí, cambiar MiKTeX**. Se deshace en MiKTeX Console → Ajustes. El mismo botón aparece en el aviso correspondiente del Diagnóstico del entorno.
+
+El puerto no está en Ajustes: se cambia al arrancar, con `abrir.cmd --port 8770`.
+
 ## Diagnóstico del entorno
 
 Si no compila, el botón Actualizar falla o algo no funciona tras instalar, abre **Diagnóstico del entorno**: Ctrl+K y escribe «diagnóstico», el botón del mismo nombre en la pantalla de proyectos, o el botón de la ventana de atajos (F1). Funciona también sin ningún proyecto abierto.
 
-Comprueba, sin instalar ni cambiar nada:
+Comprueba, sin instalar ni cambiar nada (salvo el botón **Arreglar…** del aviso de MiKTeX, que pide confirmación antes):
 
 - **Python**: la versión (hace falta la 3.9 o posterior).
 - **LuaLaTeX** y **Biber**: que están en el `PATH` y qué versión son. Sin ellos no se puede compilar ni generar la bibliografía.
