@@ -594,11 +594,34 @@ def ficheros_referenciables():
     return {"graficos": sorted(graficos, key=str.lower), "tex": sorted(tex, key=str.lower)}
 
 
+def bibs_proyecto():
+    """Los .bib que se ofrecen al citar: bib/tesis.bib en la tesis, todos los del proyecto en los demas."""
+    return [ROOT / "bib" / "tesis.bib"] if es_tesis() else [f for _, f in fuentes(".bib")]
+
+
+def bib_firma():
+    """Huella barata de los .bib de api_completions (ruta, mtime_ns, tamano): cambia si otro programa (Zotero)
+    los reescribe. -> cadena; vacia si no hay ninguno."""
+    datos = []
+    for bib in bibs_proyecto():
+        try:
+            st = bib.stat()
+        except OSError:
+            continue
+        if bib.is_file():
+            datos.append([bib.relative_to(ROOT).as_posix(), st.st_mtime_ns, st.st_size])
+    return sha(json.dumps(datos).encode("utf-8"))[:16] if datos else ""
+
+
+def api_bib_firma():
+    return {"firma": bib_firma()}
+
+
 def api_completions():
     cites, info = [], {}
     tesis = es_tesis()
-    bibs = [ROOT / "bib" / "tesis.bib"] if tesis else [f for _, f in fuentes(".bib")]
-    for bib in (b for b in bibs if b.is_file()):
+    firma = bib_firma()   # antes de leer: si el .bib cambia mientras se lee, la siguiente consulta lo vera
+    for bib in (b for b in bibs_proyecto() if b.is_file()):
         texto = decode(bib.read_bytes())
         info.update(describir_citas(texto))
         for tipo, clave in RE_ENTRADA.findall(texto):
@@ -616,7 +639,7 @@ def api_completions():
         except OSError:
             pass
     todo = "" if tesis else "\n".join(_leer(rel) for rel, _ in fuentes(".tex"))
-    return {"cites": sorted(set(cites)), "citas_info": {c: info.get(c, "") for c in cites}, "labels": sorted(labels),
+    return {"bib_firma": firma, "cites": sorted(set(cites)), "citas_info": {c: info.get(c, "") for c in cites}, "labels": sorted(labels),
             "labels_info": labels, "ficheros": ficheros_referenciables(),
             "macros": extraer_macros(_leer("config/macros.tex") if tesis else todo),
             "siglas": extraer_siglas(_leer("glosario/siglas.tex") if tesis else todo)}
@@ -1972,6 +1995,7 @@ class Handler(BaseHTTPRequestHandler):
             return {
                 "/api/tree": api_tree,
                 "/api/completions": api_completions,
+                "/api/bib_firma": api_bib_firma,
                 "/api/search": lambda: api_search(q),
                 "/api/definicion": lambda: api_definicion(q),
                 "/api/todos": api_todos,

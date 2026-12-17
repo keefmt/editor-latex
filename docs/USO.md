@@ -155,6 +155,18 @@ Reglas de seguridad:
 - Si la versión nueva cambia `instalar.ps1`, `instalar.cmd` o `abrir.cmd`, te avisa de que ejecutes `instalar.cmd` otra vez. Nunca lo ejecuta por su cuenta.
 - Nunca hace `git push`.
 
+## Zotero (Better BibTeX)
+
+Si gestionas las referencias con Zotero, puedes dejar que escriba por sí solo el `.bib` del proyecto y que la aplicación lo note sin que guardes nada.
+
+1. En Zotero, instala el complemento [Better BibTeX](https://retorque.re/zotero-better-bibtex/).
+2. Haz clic derecho en tu colección y elige **Export Collection…**
+3. En **Format** elige **Better BibLaTeX**, marca **Keep updated** (exportación automática; en los ajustes de Better BibTeX, **Automatic export**, ponla en **On Change**) y guarda el fichero como `bib/tesis.bib` dentro de la carpeta del proyecto. En un proyecto que no es la tesis, cualquier `.bib` del proyecto sirve.
+
+La aplicación mira cada 10 segundos, y al volver a su ventana, si cambió algún `.bib` que usa para completar citas. Si cambió, recarga la lista de claves y avisa con un mensaje breve, por ejemplo «Bibliografía actualizada: 3 referencias nuevas». Solo mira mientras hay un proyecto abierto y la pestaña está a la vista.
+
+Si tienes abierto ese mismo `.bib` en el editor, se aplican las reglas de siempre: la aplicación avisa de que cambió en disco y nunca pisa tu texto sin preguntar.
+
 ## Tablas y figuras
 
 En el menú **Insertar**:

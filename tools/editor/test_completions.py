@@ -130,3 +130,34 @@ def test_ficheros_referenciables_tiene_un_limite(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "ROOT", tmp_path)
     monkeypatch.setattr(server, "MAX_FICHEROS_REF", 10)
     assert len(server.ficheros_referenciables()["tex"]) == 10
+
+
+def test_bib_firma_cambia_si_el_bib_cambia_fuera(tmp_path, monkeypatch):
+    (tmp_path / "bib").mkdir()
+    (tmp_path / "capitulos").mkdir()
+    bib = tmp_path / "bib" / "tesis.bib"
+    bib.write_text("@article{uno2020,\n title={x}}\n", encoding="utf-8")
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    a = server.api_bib_firma()["firma"]
+    assert a and server.api_bib_firma()["firma"] == a            # estable si nada cambia
+    assert server.api_completions()["bib_firma"] == a             # la misma que se guarda con las citas
+    bib.write_text("@article{uno2020,\n title={x}}\n@book{dos2021,\n title={y}}\n", encoding="utf-8")
+    assert server.api_bib_firma()["firma"] != a
+    assert "dos2021" in server.api_completions()["cites"]
+
+
+def test_bib_firma_cambia_con_un_bib_nuevo_o_borrado(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "ROOT", tmp_path)               # proyecto simple: todos los .bib
+    (tmp_path / "a.bib").write_text("@misc{a,}\n", encoding="utf-8")
+    uno = server.bib_firma()
+    (tmp_path / "otro.bib").write_text("@misc{b,}\n", encoding="utf-8")
+    assert server.bib_firma() != uno                             # un .bib nuevo
+    (tmp_path / "otro.bib").unlink()
+    assert server.bib_firma() == uno
+
+
+def test_bib_firma_sin_bib(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    assert server.api_bib_firma() == {"firma": ""}
+    (tmp_path / "capitulos").mkdir()                            # tesis sin bib/tesis.bib
+    assert server.api_bib_firma() == {"firma": ""}

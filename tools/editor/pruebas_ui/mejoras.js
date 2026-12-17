@@ -611,4 +611,31 @@ module.exports = [
     await b.ev("document.querySelector('#lista-buscar mark').closest('button,[role=button],.nav-item').click();1");
     await b.espera("(()=>{const c=window.__editor.cm,p=c.getCursor();return c.getRange(p,{line:p.line,ch:p.ch+8})==='calabaza'})()", 'ir a la palabra');
   }, { ficheros: { ...MINITESIS, [C2]: '\\chapter{El riego}\n' + 'agua y sol '.repeat(60) + 'con calabaza ' + 'y tierra '.repeat(40) + '\n' + 'sol '.repeat(80) + 'calabaza\n  Una calabaza corta.\n' } }],
+  ['un .bib reescrito fuera de la app (Zotero) se nota al volver a la ventana y por sondeo, sin tocar lo que haya en el editor', async (b, e) => {
+    const claves = () => b.ev('window.__editor.state.completions.cites.slice()');
+    assert.deepEqual(await claves(), ['garcia2020']);
+    await b.fichero(C1); await b.alFinal(); await b.escribir(' texto sin guardar');
+    const nuevo = (k) => `\n@book{${k},\n  author = {Pérez, Luis},\n  title = {Riego},\n  year = {2021},\n}\n`;
+    e.escribir('bib/tesis.bib', e.leer('bib/tesis.bib') + nuevo('perez2021'));
+    await b.ev("window.dispatchEvent(new Event('focus'));1");
+    await b.espera("document.getElementById('mensaje').textContent==='Bibliografía actualizada: 1 referencia nueva'", 'el aviso tras volver a la ventana');
+    assert.ok(await b.ev("window.__editor.state.completions.cites.includes('perez2021')"));
+    assert.match(await b.texto(), /texto sin guardar/, 'el texto del editor no se toca');
+    // sin ninguna acción del usuario: el sondeo de 10 s (antes se deja que el autoguardado termine: también relee las citas)
+    await b.guardado();
+    e.escribir('bib/tesis.bib', e.leer('bib/tesis.bib') + nuevo('ruiz2022') + nuevo('soto2023'));
+    await b.espera("document.getElementById('mensaje').textContent==='Bibliografía actualizada: 2 referencias nuevas'", 'el aviso por sondeo', 20000);
+    assert.ok(await b.ev("window.__editor.state.completions.cites.includes('soto2023')"));
+    // un cambio sin claves nuevas
+    e.escribir('bib/tesis.bib', e.leer('bib/tesis.bib').replace('Riego', 'Riego y goteo'));
+    await b.ev("window.dispatchEvent(new Event('focus'));1");
+    await b.espera("document.getElementById('mensaje').textContent==='Bibliografía actualizada'", 'el aviso sin referencias nuevas');
+    // con el propio .bib abierto y con texto sin guardar, lo de Zotero queda como conflicto del autoguardado y no se pisa
+    await b.fichero('bib/tesis.bib'); await b.alFinal(); await b.escribir('% mío');
+    e.escribir('bib/tesis.bib', e.leer('bib/tesis.bib') + nuevo('vega2024'));
+    await b.espera("window.__editor.state.fallo==='conflicto'", 'el autoguardado detecta el conflicto', 12000);   // no sobrescribe
+    assert.ok(e.leer('bib/tesis.bib').includes('vega2024') && !e.leer('bib/tesis.bib').includes('% mío'), 'el disco conserva lo de Zotero');
+    assert.match(await b.texto(), /% mío/);
+    assert.ok(!(await b.texto()).includes('vega2024'), 'el texto del editor sigue siendo el suyo');
+  }],
 ];

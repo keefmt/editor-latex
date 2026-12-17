@@ -986,6 +986,26 @@
     const r = await api('GET', '/api/completions');
     if (r.ok) state.completions = r.data || {};
   }
+  // Un .bib que cambia fuera de la app (Zotero con Better BibTeX): se vigila su huella cada 10 s y al volver a la ventana.
+  // El .bib abierto en el editor ya lo cubre el sondeo de cambios en disco (aviso, nunca sobrescribe).
+  let vigilandoBib = false;
+  async function vigilarBib() {
+    if (vigilandoBib || !PROYECTO || document.hidden || !$('inicio').hidden) return;
+    vigilandoBib = true;
+    try {
+      const r = await api('GET', '/api/bib_firma', undefined, T_FICHERO);
+      const antes = state.completions;
+      if (!r.ok || antes.bib_firma === undefined || r.data.firma === antes.bib_firma) return;
+      const previas = new Set(antes.cites || []);
+      await refrescarCompletions();
+      if (state.completions === antes) return;   // no llegó: se reintenta en el próximo sondeo
+      const nuevas = (state.completions.cites || []).filter((c) => !previas.has(c)).length;
+      mensaje('Bibliografía actualizada' + (nuevas ? ': ' + nuevas + (nuevas === 1 ? ' referencia nueva' : ' referencias nuevas') : ''));
+    } finally { vigilandoBib = false; }
+  }
+  setInterval(vigilarBib, 10000);
+  document.addEventListener('visibilitychange', vigilarBib);
+  window.addEventListener('focus', vigilarBib);
   window.TesisAutocomplete.instalar(cm, () => state.completions);
 
   /* ===================== 8. Compilación ===================== */
