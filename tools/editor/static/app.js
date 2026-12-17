@@ -190,6 +190,27 @@
       if (primero) primero.focus();
     });
   }
+  // Un diálogo sobre el abierto, que queda debajo con todo lo que tenía (campos, error, botones en marcha) y vuelve al cerrarse este.
+  // Sirve para preguntar algo en mitad de una operación del diálogo de abajo, que de otro modo esperaría para siempre
+  async function dialogoEncima(titulo, cuerpo, botones) {
+    const fondo = $('modal-fondo');
+    if (fondo.hidden) return dialogo(titulo, cuerpo, botones);
+    const m = $('modal'), cb = $('modal-cuerpo'), bs = $('modal-botones'), err = $('modal-error'), tit = $('modal-titulo');
+    const g = { titulo: tit.textContent, cuerpo: [...cb.childNodes], botones: [...bs.childNodes], error: err.textContent, oculto: err.hidden,
+      ancho: m.classList.contains('ancho'), foco: document.activeElement, previo: focoPrevio };
+    fondo.hidden = true;   // dialogo() espera a que no haya otro abierto
+    const v = await dialogo(titulo, cuerpo, botones);
+    tit.textContent = g.titulo;
+    cb.textContent = ''; cb.append(...g.cuerpo);
+    bs.textContent = ''; bs.append(...g.botones);
+    err.textContent = g.error; err.hidden = g.oculto;
+    m.classList.toggle('ancho', g.ancho);
+    focoPrevio = g.previo;
+    fondo.hidden = false;
+    const f = g.foco && g.foco.isConnected && !g.foco.disabled ? g.foco : cb.querySelector('input,select');
+    if (f) f.focus();
+    return v;
+  }
   function errorDialogo(txt) {
     const e = $('modal-error');
     e.textContent = txt; e.hidden = !txt;
@@ -1424,6 +1445,26 @@
     if (resultado) { insertarEnCursor(resultado.insertar); cargarRecursos(); }
   }
 
+  // Pide y guarda la ruta del intérprete de Python de las figuras; true si ya queda guardada
+  async function pedirPython() {
+    const inp = el('input', { type: 'text', id: 'py-ruta', placeholder: 'C:\\Python312\\python.exe', autocomplete: 'off', spellcheck: 'false' });
+    return !!(await dialogoEncima('Intérprete de Python para las figuras', el('div', null,
+      el('p', { class: 'ayuda', text: 'Hace falta una vez: es el python.exe con el que se ejecutan los scripts de las figuras.' }),
+      el('label', { class: 'campo' }, 'Ruta de python.exe', inp)), [
+      { texto: 'Cancelar', valor: false },
+      {
+        texto: 'Guardar', valor: true, cls: 'primario',
+        alPulsar: async () => {
+          if (!inp.value.trim()) { errorDialogo('Escribe la ruta de python.exe.'); return false; }
+          const c = await api('POST', '/api/config', { python_figuras: inp.value.trim() });
+          if (c.ok) return true;
+          errorDialogo(errTxt(c));
+          return false;
+        },
+      },
+    ]));
+  }
+
   async function dialogoFigura() {
     const cuerpo = el('div', null,
       el('p', { class: 'ayuda', text: 'El script recibe la ruta de salida del PDF como primer argumento (y en FIGURA_SALIDA).' }),
@@ -1440,14 +1481,13 @@
           errorDialogo('');
           let r = await api('POST', '/api/figure', body);
           if (r.status === 428) {   // falta el intérprete de Python para figuras
-            const py = prompt('Ruta del intérprete de Python para las figuras (python.exe):');
-            if (!py) { errorDialogo('Hace falta la ruta del intérprete de Python.'); return false; }
-            const c = await api('POST', '/api/config', { python_figuras: py.trim() });
-            if (!c.ok) { errorDialogo('Config: ' + errTxt(c)); return false; }
+            if (!(await pedirPython())) { errorDialogo('Hace falta la ruta del intérprete de Python.'); return false; }
             r = await api('POST', '/api/figure', body);
           }
           if (r.status === 409 && r.data.existe) {
-            if (!confirm(r.data.error + '. ¿Quieres reemplazarla?')) return false;
+            const si = await dialogoEncima('La figura ya existe', el('p', { text: r.data.error + '. ¿Quieres reemplazarla?' }),
+              [{ texto: 'Cancelar', valor: false }, { texto: 'Reemplazar', valor: true, cls: 'peligro' }]);
+            if (!si) return false;
             r = await api('POST', '/api/figure', { ...body, sobrescribir: true });
           }
           if (!r.ok) {
@@ -2832,11 +2872,22 @@
     m.classList.toggle('neg', hoy < 0);
     m.title = signado(ses) + ' sesión · ' + WC.total + ' palabras en total (capítulos, apéndices y preliminares) · clic para cambiar la meta diaria';
   }
-  function cambiarMeta() {
-    const v = prompt('Meta diaria de palabras:', String(leerMeta()));
-    if (v === null) return;
-    const n = parseInt(v, 10);
-    if (!(n > 0)) { mensaje('La meta debe ser un número mayor que 0.', true); return; }
+  async function cambiarMeta() {
+    const inp = el('input', { type: 'text', id: 'meta-valor', value: String(leerMeta()), inputmode: 'numeric', autocomplete: 'off' });
+    let n = 0;
+    await dialogo('Meta diaria de palabras', el('label', { class: 'campo' }, 'Palabras que quieres escribir cada día', inp), [
+      { texto: 'Cancelar', valor: 'no' },
+      {
+        texto: 'Guardar', valor: 'ok', cls: 'primario',
+        alPulsar: () => {
+          n = /^\s*\d+\s*$/.test(inp.value) ? parseInt(inp.value, 10) : 0;
+          if (n > 0) return true;
+          errorDialogo('La meta debe ser un número mayor que 0.');
+          return false;
+        },
+      },
+    ]).then((v) => { if (v !== 'ok') n = 0; });
+    if (!n) return;
     lsSet('editor_meta', String(n));
     pintarMeta();
   }

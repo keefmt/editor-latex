@@ -52,6 +52,88 @@ const ERRORES = [
 const RARO = 'Package raro Error: algo | raro. | l.9 \\raro';
 
 module.exports = [
+  ['la meta diaria se cambia en un diálogo de la app, con el error bajo el campo y Esc', async (b) => {
+    await b.fichero(C1);
+    const hoy = () => b.txt('estado-meta-txt');
+    const dlg = () => b.ev("document.getElementById('modal-fondo').hidden?null:{t:document.getElementById('modal-titulo').textContent,v:(document.getElementById('meta-valor')||{}).value,e:document.getElementById('modal-error').hidden?'':document.getElementById('modal-error').textContent,nativo:0}");
+    await b.clic('#estado-meta');
+    await b.espera("!document.getElementById('modal-fondo').hidden", 'el diálogo de la meta');
+    let d = await dlg();
+    assert.equal(d.t, 'Meta diaria de palabras');
+    assert.equal(d.v, '500');
+    assert.equal(await b.ev("document.activeElement.id"), 'meta-valor');
+    await b.ev("(()=>{const i=document.getElementById('meta-valor');i.value='abc';return 1})()");
+    await b.tecla('Enter');
+    await b.espera("!document.getElementById('modal-error').hidden", 'el error bajo el campo');
+    assert.equal((await dlg()).e, 'La meta debe ser un número mayor que 0.');
+    await b.tecla('Escape');
+    await b.espera("document.getElementById('modal-fondo').hidden", 'cerrar con Esc');
+    assert.match(await hoy(), /meta 500$/);
+    await b.clic('#estado-meta');
+    await b.espera("!document.getElementById('modal-fondo').hidden", 'el diálogo otra vez');
+    await b.ev("(()=>{const i=document.getElementById('meta-valor');i.value='800';return 1})()");
+    await b.boton('Guardar');
+    await b.espera("document.getElementById('modal-fondo').hidden", 'guardar la meta');
+    assert.match(await hoy(), /meta 800$/);
+    assert.equal(await b.ev("localStorage.getItem('editor_meta')"), '800');
+    assert.deepEqual(b.dialogos, [], 'ha salido un diálogo del navegador');
+  }],
+  ['la ruta de Python y el aviso de reemplazar una figura usan diálogos de la app y dejan abierto el de la figura', async (b, e) => {
+    const py = path.join(e.raiz, 'figura.py');
+    fs.writeFileSync(py, ['import sys', 'ob = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>", b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 50]/Resources<<>>>>"]',
+      'out, pos = b"%PDF-1.4\\n", []', 'for n, o in enumerate(ob, 1):', '    pos.append(len(out)); out += b"%d 0 obj%s endobj\\n" % (n, o)',
+      'x = len(out); out += b"xref\\n0 4\\n0000000000 65535 f \\n" + b"".join(b"%010d 00000 n \\n" % p for p in pos)',
+      'out += b"trailer<</Size 4/Root 1 0 R>>\\nstartxref\\n%d\\n%%%%EOF\\n" % x', 'open(sys.argv[1], "wb").write(out)', ''].join('\n'));
+    const python = spawnSync('py', ['-c', 'import sys;print(sys.executable)'], { encoding: 'utf8' }).stdout.trim();
+    const valor = (id, v) => b.ev(`(()=>{const e=document.getElementById('${id}');e.focus();e.value=${JSON.stringify(v)};return 1})()`);
+    const titulo = () => b.ev("document.getElementById('modal-fondo').hidden?null:document.getElementById('modal-titulo').textContent");
+    const error = () => b.ev("document.getElementById('modal-error').hidden?'':document.getElementById('modal-error').textContent");
+    await b.fichero(C1);
+    await b.alFinal();
+    await b.clic('#btn-insertar'); await b.clic('#btn-figura');
+    await b.espera("!document.getElementById('modal-fondo').hidden", 'el diálogo de la figura');
+    await valor('f-script', py); await valor('f-cap', '01'); await valor('f-nombre', 'mapa');
+    await b.boton('Generar e insertar');
+    await b.espera("document.getElementById('modal-titulo').textContent.includes('Python')", 'el diálogo de la ruta de Python');
+    assert.equal(await b.ev("document.activeElement.id"), 'py-ruta');
+    // Una ruta que no existe: el error sale bajo el campo y el diálogo sigue
+    await valor('py-ruta', path.join(e.raiz, 'no_existe', 'python.exe'));
+    await b.tecla('Enter');
+    await b.espera("!document.getElementById('modal-error').hidden", 'el error de la ruta');
+    assert.match(await error(), /intérprete/);
+    // Esc cierra solo este diálogo; el de la figura vuelve con lo escrito
+    await b.tecla('Escape');
+    await b.espera("document.getElementById('modal-titulo').textContent.includes('Figura desde script')", 'volver al diálogo de la figura');
+    assert.equal(await b.ev("document.getElementById('f-script').value"), py);
+    assert.equal(await b.ev("document.getElementById('f-nombre').value"), 'mapa');
+    assert.match(await error(), /ruta del intérprete/i);
+    await b.boton('Generar e insertar');
+    await b.espera("document.getElementById('modal-titulo').textContent.includes('Python')", 'la ruta de Python otra vez');
+    await valor('py-ruta', '"' + python + '"');
+    await b.boton('Guardar');
+    await b.espera("document.getElementById('modal-fondo').hidden", 'generar la figura', 60000);
+    assert.ok(fs.existsSync(e.ruta('figuras/cap01/mapa.pdf')));
+    assert.match(await b.texto(), /includegraphics\[width=\\linewidth\]\{cap01\/mapa\}/);
+    // La misma figura otra vez: se pregunta, con Cancelar como salida y el diálogo de la figura debajo
+    await b.clic('#btn-insertar'); await b.clic('#btn-figura');
+    await b.espera("document.getElementById('modal-titulo').textContent.includes('Figura desde script')", 'el diálogo de la figura otra vez');
+    await valor('f-script', py); await valor('f-cap', '01'); await valor('f-nombre', 'mapa');
+    await b.boton('Generar e insertar');
+    await b.espera("document.getElementById('modal-titulo').textContent.includes('ya existe')", 'el aviso de reemplazar');
+    assert.match(await b.ev("document.getElementById('modal-cuerpo').textContent"), /figuras\/cap01\/mapa\.pdf/);
+    assert.equal(await b.ev("document.activeElement.textContent"), 'Cancelar');
+    await b.tecla('Escape');
+    await b.espera("document.getElementById('modal-titulo').textContent.includes('Figura desde script')", 'volver a la figura tras cancelar');
+    assert.equal(await b.ev("document.getElementById('f-nombre').value"), 'mapa');
+    const antes = e.leer('capitulos/01_huerto.tex');
+    await b.boton('Generar e insertar');
+    await b.espera("document.getElementById('modal-titulo').textContent.includes('ya existe')", 'el aviso otra vez');
+    await b.boton('Reemplazar');
+    await b.espera("document.getElementById('modal-fondo').hidden", 'reemplazar la figura', 60000);
+    assert.equal((await b.texto()).split('includegraphics[width=\\linewidth]{cap01/mapa}').length, 3, 'debe haberse insertado la segunda figura');
+    assert.deepEqual(b.dialogos, [], 'ha salido un diálogo del navegador');
+    assert.equal(await titulo(), null);
+  }],
   ['con el panel derecho plegado hay un botón Compilar en la cabecera', async (b) => {
     const cab = () => b.ev(`(()=>{const x=document.getElementById('btn-compilar-cab');if(!x)return null;const r=x.getBoundingClientRect();return {vis:!!x.getClientRects().length,alto:Math.round(r.height),txt:x.textContent.trim(),dis:x.disabled,cls:x.className}})()`);
     await b.tamano(1024, 768); await b.abrir(); await b.fichero(C1); await dormir(300);

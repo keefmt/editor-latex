@@ -77,9 +77,11 @@ module.exports = [
       'out, pos = b"%PDF-1.4\\n", []', 'for n, o in enumerate(ob, 1):', '    pos.append(len(out)); out += b"%d 0 obj%s endobj\\n" % (n, o)',
       'x = len(out); out += b"xref\\n0 4\\n0000000000 65535 f \\n" + b"".join(b"%010d 00000 n \\n" % p for p in pos)',
       'out += b"trailer<</Size 4/Root 1 0 R>>\\nstartxref\\n%d\\n%%%%EOF\\n" % x', 'open(sys.argv[1], "wb").write(out)', ''].join('\n'));
-    b.responder = (d) => (d.type === 'prompt' ? spawnSync('py', ['-c', 'import sys;print(sys.executable)'], { encoding: 'utf8' }).stdout.trim() : true);
+    const python = spawnSync('py', ['-c', 'import sys;print(sys.executable)'], { encoding: 'utf8' }).stdout.trim();
     await b.alFinal(); await b.tecla('Enter'); await menu(b, 'btn-insertar', 'btn-figura'); await modal(b, 'Figura');
-    await valor(b, 'f-script', py); await valor(b, 'f-nombre', 'mapa'); await b.boton('Generar e insertar'); await sinModal(b, 30000);
+    await valor(b, 'f-script', py); await valor(b, 'f-nombre', 'mapa'); await b.boton('Generar e insertar');
+    await modal(b, 'Intérprete de Python');   // diálogo de la app (ya no el prompt del navegador)
+    await valor(b, 'py-ruta', python); await b.boton('Guardar'); await sinModal(b, 30000);
     assert.ok(fs.existsSync(e.ruta('figuras/cap03/mapa.pdf')));
     await b.guardado();
     const solo = await b.compilar(true);
