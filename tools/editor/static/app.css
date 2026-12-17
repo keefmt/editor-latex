@@ -550,6 +550,17 @@ li.CodeMirror-hint-active .ac-desc, li.CodeMirror-hint-active .ac-cursor, li.Cod
 
 /* ===== Diagnóstico del entorno ===== */
 #modal:has(.diag) { width: min(760px, 94vw); }
+/* Ajustes */
+.ajustes { max-height: calc(90vh - 200px); overflow: auto; padding-right: var(--s1); }
+.ajustes section { margin: 0 0 var(--s3); }
+.ajustes h4 { margin: var(--s3) 0 var(--s1); font-size: var(--fs-1); text-transform: uppercase; letter-spacing: .04em; color: var(--texto-2); }
+.aj-fila { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(160px, 1.4fr); gap: var(--s1) var(--s3); align-items: center; margin: var(--s2) 0; }
+.aj-fila > label { color: var(--texto); }
+.aj-fila input[type=text], .aj-fila input[type=number], .aj-fila select { width: 100%; }
+.aj-fila input[type=checkbox] { justify-self: start; }
+.aj-fila .ayuda { grid-column: 1 / -1; margin: 0; }
+.aj-miktex { display: flex; gap: var(--s3); align-items: center; justify-content: space-between; }
+.aj-miktex .ayuda { margin: 0; }
 .diag { max-height: calc(90vh - 220px); overflow: auto; padding-right: var(--s1); }
 .diag-resumen { margin: 0 0 var(--s2); font-weight: 600; }
 .diag-fila { display: flex; gap: var(--s3); align-items: flex-start; padding: var(--s2) var(--s3); margin: var(--s2) 0; border: 1px solid var(--borde-suave); border-left-width: 4px; border-radius: var(--r1); background: var(--superficie-2); color: var(--texto); }

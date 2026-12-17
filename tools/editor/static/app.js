@@ -91,6 +91,10 @@
   }
   const errTxt = (r) => (r.data && r.data.error) || ('Error HTTP ' + r.status);
 
+  // Ajustes (pantalla Ajustes, guardados por el servidor en config.json). Sin nada guardado, estos: los de siempre
+  const AJ = { tema: 'sistema', letra: 14, ancho: '90', ajuste_linea: true, tabulador: 4, sangria: 2, corrector: true,
+    autoguardado: true, autoguardado_espera: 2.5, compilacion_max: 300, sumatra: '', historial_cada: 600, historial_copias: 100, bib_cada: 10 };
+
   /* ===================== 2. Estado global ===================== */
   const state = {
     path: null,        // fichero abierto
@@ -255,9 +259,11 @@
     mode: 'stex',
     theme: 'tesis',
     lineNumbers: true,
-    lineWrapping: true,
+    lineWrapping: AJ.ajuste_linea,
+    tabSize: AJ.tabulador,
+    indentUnit: AJ.sangria,
     inputStyle: 'contenteditable',
-    spellcheck: true,
+    spellcheck: AJ.corrector,
     matchBrackets: { maxScanLines: 3000 },
     autoCloseBrackets: { pairs: '{}[]()$$', closeBefore: ')]}$.,;:\\', triples: '', explode: '' },
     gutters: ['marcas-build', 'CodeMirror-linenumbers', 'CodeMirror-foldgutter'],
@@ -830,13 +836,13 @@
     } finally { state.abriendo = antes; actualizarBloqueo(); }
   }
 
-  // Autoguardado: 2,5 s después de dejar de escribir, con reintento cada 30 s.
+  // Autoguardado: 2,5 s (ajuste) después de dejar de escribir, con reintento cada 30 s. Se puede apagar en Ajustes.
   // Con un conflicto pendiente se pausa hasta que el usuario lo resuelva.
   let autoTimer = null;
-  const autoguardar = () => { if (state.dirty && state.fallo !== 'conflicto' && !state.savingP) guardar(true); };
+  const autoguardar = () => { if (AJ.autoguardado && state.dirty && state.fallo !== 'conflicto' && !state.savingP) guardar(true); };
   function programarAutoguardado() {
     clearTimeout(autoTimer);
-    autoTimer = setTimeout(autoguardar, 2500);
+    if (AJ.autoguardado) autoTimer = setTimeout(autoguardar, AJ.autoguardado_espera * 1000);
   }
   setInterval(autoguardar, 30000);
   $('btn-reintentar').addEventListener('click', () => guardar());
@@ -1010,7 +1016,12 @@
       if (!propio) mensaje('Bibliografía actualizada' + (nuevas ? ': ' + nuevas + (nuevas === 1 ? ' referencia nueva' : ' referencias nuevas') : ''));
     } finally { vigilandoBib = false; }
   }
-  setInterval(vigilarBib, 10000);
+  let bibTimer = null;
+  function programarBib() {   // cada AJ.bib_cada s (10 por defecto)
+    clearInterval(bibTimer);
+    bibTimer = setInterval(vigilarBib, AJ.bib_cada * 1000);
+  }
+  programarBib();
   document.addEventListener('visibilitychange', vigilarBib);
   window.addEventListener('focus', vigilarBib);
   window.TesisAutocomplete.instalar(cm, () => state.completions);
@@ -1960,7 +1971,23 @@
           el('div', { class: 'diag-txt' },
             el('div', { class: 'diag-nombre' }, el('strong', { text: c.nombre }), el('span', { class: 'diag-estado', text: DIAG_ETQ[c.estado] })),
             el('div', { class: 'diag-detalle', text: c.detalle }),
-            c.arreglo && el('div', { class: 'diag-arreglo' }, el('b', { text: 'Cómo arreglarlo: ' }), conCodigo(c.arreglo)))));
+            c.arreglo && el('div', { class: 'diag-arreglo' }, el('b', { text: 'Cómo arreglarlo: ' }), conCodigo(c.arreglo)),
+            c.id === 'miktex_auto' && c.estado === 'aviso' && el('button', { type: 'button', onclick: async (ev) => {
+              const b = ev.currentTarget, fila = b.closest('.diag-fila');
+              b.disabled = true;
+              const res = await arreglarMiktex();
+              b.disabled = false;
+              if (!res) return;
+              nota.textContent = res.mensaje;
+              if (res.ok && res.fila) {
+                fila.className = 'diag-fila ok';
+                fila.querySelector('.diag-estado').textContent = DIAG_ETQ.ok;
+                fila.querySelector('.diag-ic').replaceChildren(icono(DIAG_ICONO.ok));
+                fila.querySelector('.diag-detalle').textContent = res.fila.detalle;
+                fila.querySelector('.diag-arreglo').remove();
+                b.remove();
+              }
+            } }, 'Arreglar…'))));
       }
     }
     await p;
@@ -1969,20 +1996,28 @@
 
   /* ===================== 12b. Interfaz: tema, paneles, separadores, barra de estado ===================== */
   // Tema claro/oscuro: el atributo ya lo puso el script inline de <head>
+  // El icono muestra el tema al que se cambiará
+  function pintarIconoTema() {
+    $('icono-tema').setAttribute('href', document.documentElement.getAttribute('data-tema') === 'oscuro' ? '#i-sol' : '#i-luna');
+  }
+  // t: 'sistema' (el del sistema operativo), 'claro' u 'oscuro'. localStorage es solo la copia que lee <head> antes de pintar
+  function aplicarTema(t) {
+    const real = t === 'claro' || t === 'oscuro' ? t
+      : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'oscuro' : 'claro');
+    const antes = document.documentElement.getAttribute('data-tema');
+    document.documentElement.setAttribute('data-tema', real);
+    try {
+      if (t === 'claro' || t === 'oscuro') localStorage.setItem('editor_tema', t); else localStorage.removeItem('editor_tema');
+    } catch (e) { /* sin almacenamiento */ }
+    pintarIconoTema();
+    if (antes !== real) cm.refresh();
+  }
   function iniciarTema() {
-    const raiz = document.documentElement;
-    const pintar = () => {
-      const oscuro = raiz.getAttribute('data-tema') === 'oscuro';
-      // el icono muestra el tema al que se cambiará
-      $('icono-tema').setAttribute('href', oscuro ? '#i-sol' : '#i-luna');
-    };
-    pintar();
+    pintarIconoTema();
     $('btn-tema').addEventListener('click', () => {
-      const nuevo = raiz.getAttribute('data-tema') === 'oscuro' ? 'claro' : 'oscuro';
-      raiz.setAttribute('data-tema', nuevo);
-      try { localStorage.setItem('editor_tema', nuevo); } catch (e) { /* sin almacenamiento */ }
-      pintar();
-      cm.refresh();
+      AJ.tema = document.documentElement.getAttribute('data-tema') === 'oscuro' ? 'claro' : 'oscuro';
+      aplicarTema(AJ.tema);
+      guardarAjustes({ tema: AJ.tema });
     });
   }
 
@@ -2699,6 +2734,8 @@
     if (n > LETRA.max) { mensaje('Letra al máximo (' + LETRA.max + ' px)'); return; }
     EDI.letra = n;
     lsSet('editor_letra', String(n));
+    AJ.letra = n;
+    guardarAjustes({ letra: n });
     aplicarEditorVista(true);
     mensaje('Letra a ' + n + ' px');
   }
@@ -2706,6 +2743,8 @@
   function ponerAncho(v) {
     EDI.ancho = v;
     lsSet('editor_ancho', String(v));
+    AJ.ancho = String(v);
+    guardarAjustes({ ancho: String(v) });
     aplicarEditorVista(true);
     mensaje(v === 'completo' ? 'Renglón a todo el ancho' : 'Renglón de ' + v + ' caracteres');
   }
@@ -2713,6 +2752,171 @@
     leerEditorVista();
     aplicarEditorVista(false);
   }
+
+  // --- Ajustes: el servidor los guarda (config.json, clave «ajustes») y los valida; aquí se aplican
+  // Guarda unos pocos sin diálogo (botón de tema, letra y ancho de la paleta). Un fallo solo se avisa
+  async function guardarAjustes(cambios) {
+    const r = await api('POST', '/api/ajustes', { ajustes: cambios });
+    if (!r.ok) mensaje('No se pudo guardar el ajuste: ' + errTxt(r), true);
+  }
+  function aplicarAjustes(v) {
+    Object.assign(AJ, v);
+    aplicarTema(AJ.tema);
+    const letra = AJ.letra, ancho = AJ.ancho === 'completo' ? 'completo' : +AJ.ancho;
+    lsSet('editor_letra', String(letra)); lsSet('editor_ancho', String(ancho));   // copia para el arranque, antes de que responda el servidor
+    if (EDI.letra !== letra || EDI.ancho !== ancho) { EDI.letra = letra; EDI.ancho = ancho; aplicarEditorVista(true); }
+    cm.setOption('lineWrapping', AJ.ajuste_linea);
+    cm.setOption('tabSize', AJ.tabulador);
+    cm.setOption('indentUnit', AJ.sangria);
+    cm.setOption('spellcheck', AJ.corrector);
+    if (!AJ.autoguardado) clearTimeout(autoTimer);
+    programarBib();
+  }
+  // Al arrancar. La primera vez pasa al servidor lo que se eligió antes de existir Ajustes (tema, letra y ancho en localStorage)
+  async function cargarAjustes() {
+    const r = await api('GET', '/api/ajustes');
+    if (!r.ok) return;   // sin servidor se queda lo de localStorage
+    let d = r.data;
+    const g = new Set(d.guardados || []), migrar = {};
+    const t = lsGet('editor_tema'), l = lsGet('editor_letra'), a = lsGet('editor_ancho');
+    if (!g.has('tema') && (t === 'claro' || t === 'oscuro')) migrar.tema = t;
+    if (!g.has('letra') && /^\d{2}$/.test(l) && +l >= LETRA.min && +l <= LETRA.max && +l !== d.valores.letra) migrar.letra = +l;
+    if (!g.has('ancho') && ['80', '100', 'completo'].includes(a)) migrar.ancho = a;
+    if (Object.keys(migrar).length) {
+      const m = await api('POST', '/api/ajustes', { ajustes: migrar });
+      if (m.ok) d = m.data;
+    }
+    aplicarAjustes(d.valores);
+  }
+
+  const SECCIONES_AJ = [
+    ['Apariencia', ['tema', 'letra', 'ancho']],
+    ['Editor', ['ajuste_linea', 'tabulador', 'sangria', 'corrector']],
+    ['Guardado', ['autoguardado', 'autoguardado_espera']],
+    ['Compilación', ['compilacion_max', 'sumatra']],
+    ['Copias automáticas de cada fichero (Historial)', ['historial_cada', 'historial_copias']],
+    ['Bibliografía', ['bib_cada']],
+  ];
+  const ETQ_OPC = { sistema: 'Como el sistema', claro: 'Claro', oscuro: 'Oscuro', 80: '80 caracteres', 90: '90 caracteres', 100: '100 caracteres', completo: 'Todo el ancho' };
+  const AYUDA_AJ = {
+    autoguardado: 'Si lo apagas, guarda con Ctrl+S. Lo escrito se conserva igualmente como borrador en el navegador.',
+    compilacion_max: 'Para cada paso (LuaLaTeX, Biber, glosarios). Si se supera, la compilación se detiene.',
+    sumatra: 'Vacío: el que trae la aplicación. Pega la ruta completa del programa SumatraPDF.exe.',
+    historial_copias: 'De las anteriores se guarda la última de cada día. Si bajas el número, las que sobren se borran en la próxima copia.',
+    bib_cada: 'Para ver las referencias que añadas desde Zotero u otro programa.',
+  };
+  const textoDef = (e) => (e.tipo === 'si_no' ? (e.def ? 'activado' : 'desactivado') : e.tipo === 'opcion' ? ETQ_OPC[e.def] || e.def : e.tipo === 'ruta' ? 'vacío' : String(e.def).replace('.', ','));
+
+  // MiKTeX: cambia su configuración solo tras confirmarlo aquí. -> respuesta del servidor, o null si no se confirma
+  async function arreglarMiktex() {
+    const ok = await dialogoEncima('Cambiar la configuración de MiKTeX', el('div', null,
+      el('p', { text: 'Se ejecutará en este equipo la orden:' }),
+      el('p', null, el('code', { text: 'initexmf --set-config-value [MPM]AutoInstall=1' })),
+      el('p', { text: 'MiKTeX descargará sin preguntar los paquetes que falten al compilar. Se puede deshacer en MiKTeX Console → Ajustes.' })),
+    [{ texto: 'Cancelar', valor: false }, { texto: 'Sí, cambiar MiKTeX', valor: true, cls: 'primario' }]);
+    if (!ok) return null;
+    const r = await api('POST', '/api/miktex_autoinstalar', { confirmado: true }, 30000);
+    return r.ok ? r.data : { ok: false, mensaje: errTxt(r) };
+  }
+
+  async function abrirAjustes() {
+    const r = await api('GET', '/api/ajustes');
+    if (!r.ok) { mensaje('No se pudieron leer los ajustes: ' + errTxt(r), true); return; }
+    let d = r.data;
+    const campos = {};
+    const control = (k, e) => {
+      const id = 'aj-' + k;
+      if (e.tipo === 'opcion') return el('select', { id }, e.opciones.map((o) => el('option', { value: o, text: ETQ_OPC[o] || o })));
+      if (e.tipo === 'si_no') return el('input', { id, type: 'checkbox' });
+      if (e.tipo === 'ruta') return el('input', { id, type: 'text', spellcheck: 'false', autocomplete: 'off', placeholder: 'C:\\…\\SumatraPDF.exe' });
+      return el('input', { id, type: 'number', min: e.min, max: e.max, step: e.tipo === 'decimal' ? '0.5' : '1' });
+    };
+    const rellenar = (v) => {
+      for (const [k, c] of Object.entries(campos)) {
+        if (c.type === 'checkbox') c.checked = !!v[k]; else c.value = String(v[k]);
+      }
+    };
+    const cuerpo = el('div', { class: 'ajustes' });
+    for (const [titulo, claves] of SECCIONES_AJ) {
+      cuerpo.append(el('section', null, el('h4', { text: titulo }), claves.filter((k) => d.esquema[k]).map((k) => {
+        const e = d.esquema[k], c = control(k, e);
+        campos[k] = c;
+        const rango = e.min !== undefined ? ' (entre ' + e.min + ' y ' + e.max + ')' : '';
+        const ayuda = (AYUDA_AJ[k] ? AYUDA_AJ[k] + ' ' : '') + 'Por defecto: ' + textoDef(e) + rango + '.';
+        return el('div', { class: 'aj-fila' }, el('label', { for: c.id, text: e.etq }), c, el('p', { class: 'ayuda', text: ayuda }));
+      })));
+    }
+    let selPrincipal = null;
+    if (d.proyecto) {
+      const p = d.proyecto;
+      selPrincipal = el('select', { id: 'aj-principal', disabled: p.candidatos.length < 2 }, p.candidatos.map((c) => el('option', { value: c, text: c })));
+      selPrincipal.value = p.principal;
+      cuerpo.append(el('section', null, el('h4', { text: 'Proyecto «' + p.nombre + '»' }),
+        el('div', { class: 'aj-fila' }, el('label', { for: 'aj-principal', text: 'Documento principal' }), selPrincipal,
+          el('p', { class: 'ayuda', text: p.candidatos.length < 2
+            ? 'Es el único .tex con \\documentclass que puede serlo (main.tex tiene preferencia).'
+            : 'El .tex que se compila. Al cambiarlo se recarga la página.' }))));
+    }
+    const notaMiktex = el('p', { class: 'ayuda', role: 'status' });
+    cuerpo.append(el('section', null, el('h4', { text: 'MiKTeX' }),
+      el('div', { class: 'aj-miktex' },
+        el('p', { class: 'ayuda', text: 'Que MiKTeX descargue solo, sin preguntar, los paquetes que falten al compilar.' }),
+        el('button', { id: 'aj-miktex', type: 'button', onclick: async (ev) => {
+          const b = ev.currentTarget;
+          b.disabled = true;
+          try {
+            const res = await arreglarMiktex();
+            if (res) notaMiktex.textContent = res.mensaje;
+          } finally { b.disabled = false; }
+        } }, 'Arreglar…')), notaMiktex));
+    rellenar(d.valores);
+    const leidos = () => {
+      const out = {};
+      for (const [k, c] of Object.entries(campos)) {
+        const v = c.type === 'checkbox' ? c.checked : c.value;
+        if (String(v) !== String(d.valores[k])) out[k] = v;
+      }
+      return out;
+    };
+    const v = await dialogo('Ajustes', cuerpo, [
+      {
+        texto: 'Restablecer valores por defecto', valor: null, cls: 'peligro',
+        alPulsar: async () => {
+          const si = await dialogoEncima('Restablecer los ajustes', el('p', { text: 'Todos los ajustes vuelven a su valor por defecto. El documento principal del proyecto y MiKTeX no cambian.' }),
+            [{ texto: 'Cancelar', valor: false }, { texto: 'Restablecer', valor: true, cls: 'peligro' }]);
+          if (!si) return false;
+          const x = await api('POST', '/api/ajustes', { restablecer: true });
+          if (!x.ok) { errorDialogo(errTxt(x)); return false; }
+          d = x.data;
+          errorDialogo('');
+          rellenar(d.valores);
+          aplicarAjustes(d.valores);
+          mensaje('Ajustes restablecidos');
+          return false;
+        },
+      },
+      { texto: 'Cancelar', valor: null },
+      {
+        texto: 'Guardar', valor: 'guardado', cls: 'primario',
+        alPulsar: async () => {
+          const cambios = leidos(), cuerpoPost = { ajustes: cambios };
+          const nuevoPrincipal = selPrincipal && selPrincipal.value !== d.proyecto.principal ? selPrincipal.value : null;
+          if (nuevoPrincipal) cuerpoPost.principal = nuevoPrincipal;
+          if (!Object.keys(cambios).length && !nuevoPrincipal) return true;
+          if (nuevoPrincipal && state.dirty) await guardar();
+          const x = await api('POST', '/api/ajustes', cuerpoPost);
+          if (!x.ok) { errorDialogo(errTxt(x)); return false; }
+          aplicarAjustes(x.data.valores);
+          if (nuevoPrincipal) { location.reload(); return false; }
+          mensaje('Ajustes guardados');
+          return true;
+        },
+      },
+    ], true);
+    if (v !== 'guardado') cm.refresh();
+  }
+  $('btn-ajustes').addEventListener('click', abrirAjustes);
+  $('btn-ajustes-ini').addEventListener('click', abrirAjustes);
 
   // --- Ayuda de atajos (F1): sale de la misma lista que la paleta, más lo que solo existe en los manejadores de teclado
   const GRUPOS_ATAJOS = ['Escribir', 'Buscar', 'Ficheros', 'Compilar y PDF', 'Ventana', 'Otros'];
@@ -2757,7 +2961,7 @@
       [...grupos].filter(([, l]) => l.length).map(([g, l]) => el('section', { class: 'atajos-grupo' },
         el('h4', { text: g }),
         el('dl', null, l.flatMap((a) => [el('dt', null, teclasKbd(a.tipo)), el('dd', { text: a.etq })]))))));
-    const p = dialogo('Atajos de teclado', cuerpo, [{ texto: 'Diagnóstico del entorno', valor: 'diagnostico' }, { texto: 'Cerrar', valor: null }]);
+    const p = dialogo('Atajos de teclado', cuerpo, [{ texto: 'Ajustes', valor: 'ajustes' }, { texto: 'Diagnóstico del entorno', valor: 'diagnostico' }, { texto: 'Cerrar', valor: null }]);
     // si la lista no cabe se desplaza, y entonces el teclado debe poder llegar a ella
     const ajustar = () => {
       const desborda = cuerpo.scrollHeight > cuerpo.clientHeight + 1;
@@ -2769,6 +2973,7 @@
     const v = await p;
     window.removeEventListener('resize', ajustar);
     if (v === 'diagnostico') diagnosticoEntorno();
+    else if (v === 'ajustes') abrirAjustes();
   }
 
   // --- Paleta de comandos (Ctrl/Cmd+K)
@@ -2824,6 +3029,7 @@
       { etq: 'Ir al error siguiente', tipo: 'F8', grupo: 'Compilar y PDF', ic: 'i-alerta', run: () => irAProblema(1) },
       { etq: 'Abrir la tabla, la etiqueta o la cita bajo el cursor', tipo: 'F12', grupo: 'Escribir', ic: 'i-fichero', run: () => irADestino(destinoEn(cm.getCursor())), ok: () => !!state.path },
       { etq: 'Atajos de teclado', tipo: 'F1', grupo: 'Ventana', ic: 'i-lista', run: abrirAtajos },
+      { etq: 'Ajustes', tipo: 'Acción', alias: 'preferencias configuracion opciones tema letra autoguardado tabulador sumatra copias miktex', ic: 'i-ajustes', run: abrirAjustes },
       { etq: 'Diagnóstico del entorno', tipo: 'Acción', alias: 'diagnostico entorno programas instalacion miktex', ic: 'i-check', run: diagnosticoEntorno },
       { etq: 'Cambiar de proyecto o crear uno nuevo', tipo: 'Acción', ic: 'i-carpeta', run: clic('btn-proyectos') },
       { etq: 'Abrir un proyecto desde un ZIP…', tipo: 'Acción', alias: 'importar overleaf', ic: 'i-zip', run: abrirZip },
@@ -3656,6 +3862,7 @@
 
   (async function init() {
     if (!TOKEN) { mensaje('Falta el token: abre la URL impresa por el servidor.', true); return; }
+    await cargarAjustes();
     const ini = await api('GET', '/api/inicio');
     if (!ini.ok) {
       await dialogo('No se puede abrir el editor', el('p', { text: ini.status === 403

@@ -682,4 +682,86 @@ module.exports = [
     await titulo(b, 'Diagnóstico del entorno');
     await b.espera("document.querySelectorAll('.diag-fila').length>=5", 'las comprobaciones');
   }],
+  ['Ajustes: se abre desde la paleta, F1, la cabecera y la pantalla de proyectos; guarda, valida en el servidor, persiste tras reiniciar y se restablece', async (b, e) => {
+    const cfg = () => JSON.parse(fs.readFileSync(path.join(e.tools, 'editor', 'config.json'), 'utf8'));
+    const poner = (id, v) => b.ev(`(()=>{const c=document.getElementById(${JSON.stringify(id)});if(c.type==='checkbox')c.checked=${JSON.stringify(v)};else c.value=${JSON.stringify(v)};return 1})()`);
+    await b.fichero(C1);
+    await paleta(b, 'ajustes'); await titulo(b, 'Ajustes'); await b.boton('Cancelar');
+    await b.tecla('F1'); await titulo(b, 'Atajos de teclado'); await b.boton('Ajustes'); await titulo(b, 'Ajustes');
+    assert.equal(await b.ev("document.getElementById('aj-letra').value"), '14', 'sin ajustes guardados, los de siempre');
+    await b.boton('Cancelar');
+    await b.clic('#btn-ajustes'); await titulo(b, 'Ajustes');
+    await poner('aj-tema', 'oscuro'); await poner('aj-letra', '16'); await poner('aj-ajuste_linea', false);
+    await poner('aj-tabulador', '2'); await poner('aj-autoguardado', false);
+    await b.boton('Guardar');
+    await b.espera("document.getElementById('modal-fondo').hidden", 'cerrar al guardar');
+    const vista = () => b.ev(`JSON.stringify({tema:document.documentElement.getAttribute('data-tema'),letra:document.documentElement.style.getPropertyValue('--letra-editor'),
+      ajuste:window.__editor.cm.getOption('lineWrapping'),tab:window.__editor.cm.getOption('tabSize')})`).then(JSON.parse);
+    assert.deepEqual(await vista(), { tema: 'oscuro', letra: '16px', ajuste: false, tab: 2 });
+    assert.deepEqual(cfg().ajustes, { tema: 'oscuro', letra: 16, ajuste_linea: false, tabulador: 2, autoguardado: false });
+    // sin autoguardado: lo escrito espera a Ctrl+S
+    await b.alFinal(); await b.escribir(' sin autoguardar');
+    await dormir(3500);
+    assert.ok(!e.leer(C1).includes('sin autoguardar') && await b.ev('window.__editor.state.dirty'), 'con el autoguardado apagado no se guarda solo');
+    await b.tecla('s', 2); await b.guardado();
+    assert.ok(e.leer(C1).includes('sin autoguardar'));
+    // un valor fuera de rango: el servidor lo rechaza en español y no se guarda nada
+    const antes = JSON.stringify(cfg());
+    await b.clic('#btn-ajustes'); await titulo(b, 'Ajustes');
+    await poner('aj-compilacion_max', '5'); await poner('aj-letra', '18');
+    await b.boton('Guardar');
+    await b.espera("!document.getElementById('modal-error').hidden", 'el error');
+    assert.match(await b.txt('modal-error'), /entre 60 y 3600/);
+    assert.equal(JSON.stringify(cfg()), antes, 'un ajuste inválido no guarda ninguno');
+    assert.equal(await b.dialogo(), 'Ajustes', 'el diálogo sigue abierto para corregir');
+    await b.boton('Cancelar');
+    // tras reiniciar el servidor y recargar, siguen
+    await e.parar(); await e.arrancar(); await b.abrir(e.url); await b.fichero(C1);
+    assert.deepEqual(await vista(), { tema: 'oscuro', letra: '16px', ajuste: false, tab: 2 });
+    // desde la pantalla de proyectos
+    await b.ev("document.getElementById('btn-proyectos').click();1");
+    await b.espera("!document.getElementById('inicio').hidden", 'la pantalla de proyectos');
+    await b.clic('#btn-ajustes-ini'); await titulo(b, 'Ajustes');
+    // restablecer, con confirmación
+    await b.boton('Restablecer valores por defecto'); await titulo(b, 'Restablecer los ajustes');
+    await b.boton('Cancelar'); await titulo(b, 'Ajustes');
+    assert.equal(cfg().ajustes.letra, 16, 'cancelar no restablece');
+    await b.boton('Restablecer valores por defecto'); await titulo(b, 'Restablecer los ajustes');
+    await b.boton('Restablecer'); await titulo(b, 'Ajustes');
+    await b.espera("document.getElementById('aj-letra').value==='14'", 'el formulario con los valores por defecto');
+    assert.equal(cfg().ajustes, undefined, 'config.json sin ajustes');
+    assert.ok(cfg().recientes.length, 'lo demás de config.json sigue');
+    assert.equal(await b.ev("localStorage.getItem('editor_tema')"), null, 'el tema vuelve a ser el del sistema');
+    await b.boton('Cancelar');
+  }],
+  ['Ajustes: sin nada guardado el editor queda como antes, el tema de localStorage pasa al servidor y MiKTeX solo se cambia tras confirmarlo', async (b, e) => {
+    const cfg = () => JSON.parse(fs.readFileSync(path.join(e.tools, 'editor', 'config.json'), 'utf8'));
+    await b.fichero(C1);
+    assert.deepEqual(JSON.parse(await b.ev("(()=>{const c=window.__editor.cm;return JSON.stringify([c.getOption('lineWrapping'),c.getOption('tabSize'),c.getOption('indentUnit'),c.getOption('spellcheck')])})()")),
+      [true, 4, 2, true]);
+    assert.equal(cfg().ajustes, undefined, 'abrir no guarda nada');
+    // un tema elegido antes de existir Ajustes no se pierde
+    await b.ev("localStorage.setItem('editor_tema','oscuro');1"); await b.abrir();
+    await b.espera("document.documentElement.getAttribute('data-tema')==='oscuro'", 'el tema de antes');
+    await hasta(() => (cfg().ajustes || {}).tema === 'oscuro', 'guardarlo en el servidor');
+    await b.ev("localStorage.removeItem('editor_tema');1"); await b.abrir();
+    await b.espera("document.documentElement.getAttribute('data-tema')==='oscuro'", 'el tema, ahora desde el servidor');
+    assert.equal(await b.ev("localStorage.getItem('editor_tema')"), 'oscuro', 'vuelve la copia para el primer pintado');
+    // MiKTeX: en la copia de la app el arreglo es simulado y deja constancia en un fichero
+    const hecho = path.join(e.raiz, 'miktex.txt');
+    fs.appendFileSync(path.join(e.tools, 'editor', 'diagnostico.py'),
+      `\n\ndef arreglar_autoinstalar(raiz=None):\n    open(${JSON.stringify(hecho)}, "a").write("x")\n    return {"ok": True, "mensaje": "Hecho (simulado).", "fila": None}\n`);
+    await e.parar(); await e.arrancar(); await b.abrir(e.url);
+    await b.clic('#btn-ajustes'); await titulo(b, 'Ajustes');
+    await b.clic('#aj-miktex'); await titulo(b, 'Cambiar la configuración de MiKTeX');
+    assert.match(await b.txt('modal-cuerpo'), /initexmf --set-config-value \[MPM\]AutoInstall=1/);
+    await b.boton('Cancelar'); await titulo(b, 'Ajustes');
+    await dormir(300);
+    assert.ok(!fs.existsSync(hecho), 'sin confirmar no se ejecuta nada');
+    await b.clic('#aj-miktex'); await titulo(b, 'Cambiar la configuración de MiKTeX');
+    await b.boton('Sí, cambiar MiKTeX'); await titulo(b, 'Ajustes');
+    await b.espera("document.querySelector('.ajustes [role=status]').textContent==='Hecho (simulado).'", 'el resultado');
+    assert.equal(fs.readFileSync(hecho, 'utf8'), 'x', 'una sola vez');
+    await b.boton('Cancelar');
+  }],
 ];
