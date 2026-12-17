@@ -894,6 +894,7 @@
     const cont = $('arbol');
     if (!r.ok) { cont.textContent = 'Error: ' + errTxt(r); return; }
     state.ficheros = r.data.files || [];
+    if (state.raiz && state.raiz !== (r.data.raiz || '')) { state.todos = null; filtroAutor = ''; }   // otro proyecto: ni lista ni filtro del anterior
     state.raiz = r.data.raiz || '';
     state.tesis = !!r.data.tesis; state.nombre = r.data.nombre || ''; state.principal = r.data.principal || '';
     $('nombre-proyecto').textContent = state.nombre;
@@ -2513,6 +2514,7 @@
     const haySin = lista.some((t) => !t.autor);
     if (filtroAutor && filtroAutor !== SIN_AUTOR && !autores.includes(filtroAutor)) filtroAutor = '';
     if (filtroAutor === SIN_AUTOR && !haySin) filtroAutor = '';
+    if (!autores.length) filtroAutor = '';   // sin autores no hay filtro que valga
     sel.textContent = '';
     sel.append(el('option', { value: '', text: 'Todos los autores' }));
     for (const a of autores) sel.append(el('option', { value: a, text: a }));
@@ -2563,6 +2565,7 @@
   }
   function imprimirPendientes(lista) {
     const w = window.open('', '_blank');
+    if (w) w.opener = null;
     if (!w) { mensaje('El navegador ha bloqueado la ventana de impresión. Permite las ventanas emergentes para esta página.', true); return; }
     const d = w.document, h = (t, txt, a) => { const n = d.createElement(t); if (txt != null) n.textContent = txt; if (a) for (const k in a) n.setAttribute(k, a[k]); return n; };
     d.title = 'Pendientes · ' + state.nombre;
@@ -2583,10 +2586,10 @@
       d.body.append(tb);
     }
     w.focus();
-    w.print();
+    setTimeout(() => { try { w.print(); } catch (x) { /* ventana cerrada */ } }, 200);   // tras pintar
   }
   async function exportarPendientes() {
-    if (state.todos === null) await cargarTodos();
+    await cargarTodos();   // siempre al día: el texto puede haber cambiado desde la última vez
     const lista = todosFiltrados();
     const nota = el('p', { class: 'ayuda', role: 'status' });
     const previa = el('div', { class: 'previa-todos', style: 'max-height:50vh;overflow:auto' });
@@ -3263,18 +3266,31 @@
 
   /* ===================== 12d. Vista previa de ecuaciones (KaTeX local, sin compilar) ===================== */
   // La lógica de detección vive en static/ecuaciones.js (window.TesisEcuaciones); KaTeX se carga la primera vez que hace falta
-  const EQ = { activa: lsGet('editor_eq_previa') !== '0', globo: null, timer: null, katex: null, n: 0, vis: false, ini: null, esc: null };
+  const EQ = { activa: lsGet('editor_eq_previa') !== '0', globo: null, timer: null, carga: null, fallo: null, nodos: [], n: 0, vis: false, esc: null, macros: new WeakMap() };
+  const EQ_MAX_LINEAS = 200, EQ_MAX_CARACTERES = 4000;
+  // Carga el CSS y el script una sola vez. Si falla, el fallo se guarda y no se reintenta hasta reactivar la vista previa
   function cargarKatex() {
-    if (window.katex) return Promise.resolve(window.katex);
-    if (EQ.katex) return EQ.katex;
-    EQ.katex = new Promise((ok, mal) => {
-      document.head.append(el('link', { rel: 'stylesheet', href: 'static/vendor/katex/katex.min.css' }));
+    if (EQ.fallo) return Promise.reject(EQ.fallo);
+    if (EQ.carga) return EQ.carga;
+    EQ.carga = new Promise((ok, mal) => {
+      let faltan = 2;
+      const fallar = (m) => { if (!EQ.fallo) { EQ.fallo = new Error(m); mal(EQ.fallo); } };
+      const listo = () => { if (--faltan === 0) { if (window.katex) ok(window.katex); else fallar('KaTeX no se inicializó'); } };
+      const css = el('link', { rel: 'stylesheet', href: 'static/vendor/katex/katex.min.css' });
       const js = el('script', { src: 'static/vendor/katex/katex.min.js' });
-      js.onload = () => (window.katex ? ok(window.katex) : mal(new Error('KaTeX no se inicializó')));
-      js.onerror = () => { EQ.katex = null; js.remove(); mal(new Error('no se pudo cargar static/vendor/katex')); };
-      document.head.append(js);
+      css.onload = listo; js.onload = listo;
+      css.onerror = () => fallar('no se pudo cargar static/vendor/katex/katex.min.css');
+      js.onerror = () => fallar('no se pudo cargar static/vendor/katex/katex.min.js');
+      EQ.nodos = [css, js];
+      document.head.append(css, js);
     });
-    return EQ.katex;
+    EQ.carga.catch(() => { /* ya se avisa en el globo */ });
+    return EQ.carga;
+  }
+  function olvidarFalloEq() {
+    if (!EQ.fallo) return;
+    EQ.nodos.forEach((n) => n.remove());
+    EQ.nodos = []; EQ.carga = null; EQ.fallo = null;
   }
   function globoEq() {
     if (!EQ.globo) { EQ.globo = el('div', { class: 'eq-globo', role: 'status', 'aria-live': 'polite', hidden: true }); document.body.append(EQ.globo); }
@@ -3284,13 +3300,31 @@
     EQ.n++; EQ.vis = false; clearTimeout(EQ.timer);
     if (EQ.globo) EQ.globo.hidden = true;
   }
-  // Definiciones de macros del texto ya cargado: los demás ficheros abiertos primero y el actual el último (gana)
-  function macrosEq() {
-    const E = window.TesisEcuaciones, doc = cm.getDoc();
-    let txt = '';
-    for (const [p, e] of abiertos) if (e.doc && e.doc !== doc && /\.(tex|sty|cls)$/i.test(p)) txt += '\n' + e.doc.getValue();
-    return Object.assign({}, E.BASE, E.parsearMacros(txt + '\n' + cm.getValue()));
+  function soltarEsc() { if (EQ.esc) { EQ.esc.clear(); EQ.esc = null; } }
+  // Macros de cada documento abierto, guardadas hasta que ese documento cambie (changeGeneration); el actual gana
+  function macrosDe(doc) {
+    const g = doc.changeGeneration();
+    let c = EQ.macros.get(doc);
+    if (!c || c.g !== g) { c = { g, m: window.TesisEcuaciones.parsearMacros(doc.getValue()) }; EQ.macros.set(doc, c); }
+    return c.m;
   }
+  function macrosEq() {
+    const doc = cm.getDoc();
+    const todas = [window.TesisEcuaciones.BASE];
+    for (const [p, e] of abiertos) if (e.doc && e.doc !== doc && /\.(tex|sty|cls)$/i.test(p)) todas.push(macrosDe(e.doc));
+    todas.push(macrosDe(doc));
+    return Object.assign({}, ...todas);
+  }
+  // Solo se mira el párrafo del cursor (una línea en blanco corta cualquier fórmula), con un tope de líneas a cada lado
+  function ventanaEq() {
+    const cur = cm.getCursor('head'), blanca = (l) => !cm.getLine(l).trim();
+    let l0 = cur.line, l1 = cur.line;
+    while (l0 > 0 && cur.line - l0 < EQ_MAX_LINEAS && !blanca(l0 - 1)) l0--;
+    while (l1 < cm.lastLine() && l1 - cur.line < EQ_MAX_LINEAS && !blanca(l1 + 1)) l1++;
+    const ini = { line: l0, ch: 0 };
+    return { l0, texto: cm.getRange(ini, { line: l1, ch: cm.getLine(l1).length }), pos: cm.getRange(ini, cur).length };
+  }
+  const posEnVentana = (texto, i, l0) => { const ls = texto.slice(0, i).split('\n'); return { line: l0 + ls.length - 1, ch: ls[ls.length - 1].length }; };
   // Bajo la línea del cursor; arriba si no cabe o si el autocompletado ocupa el sitio de abajo; fuera de vista se oculta
   function colocarEq(g) {
     const c = cm.cursorCoords(cm.getCursor('head'), 'window');
@@ -3306,39 +3340,48 @@
     const n = ++EQ.n;
     const E = window.TesisEcuaciones;
     if (!EQ.activa || !E || !state.path || !/\.tex$/i.test(state.path) || !cm.hasFocus()) { ocultarEq(); return; }
-    const t = cm.getValue();
-    const r = E.buscarMatematicas(t, cm.indexFromPos(cm.getCursor('head')));
-    if (!r) { EQ.esc = null; ocultarEq(); return; }
-    if (EQ.esc === r.ini) { ocultarEq(); return; }   // se cerró con Esc: no vuelve hasta salir de estas matemáticas
-    const p = E.preparar(t, r);
+    const v = ventanaEq();
+    const r = E.buscarMatematicas(v.texto, v.pos);
+    if (!r) { soltarEsc(); ocultarEq(); return; }
+    if (EQ.esc) {   // se cerró con Esc: no vuelve hasta salir de estas matemáticas
+      const ini = posEnVentana(v.texto, r.ini, v.l0), q = EQ.esc.find();
+      if (q && q.line === ini.line && q.ch === ini.ch) { ocultarEq(); return; }
+      soltarEsc();
+    }
+    const p = E.preparar(v.texto, r);
     if (!p.tex) { ocultarEq(); return; }
     let ka = null, fallo = null;
-    try { ka = await cargarKatex(); } catch (x) { fallo = 'no se pudo cargar KaTeX (' + (x.message || x) + ')'; }
-    if (n !== EQ.n) return;   // el cursor se movió mientras cargaba
+    if (p.tex.length <= EQ_MAX_CARACTERES) {
+      try { ka = await cargarKatex(); } catch (x) { fallo = 'no se pudo cargar KaTeX (' + (x.message || x) + ')'; }
+      if (n !== EQ.n) return;   // el cursor se movió mientras cargaba
+    }
     const g = globoEq();
     g.textContent = '';
-    if (!fallo) {
+    let aviso = null;
+    if (p.tex.length > EQ_MAX_CARACTERES) aviso = 'Ecuación demasiado larga para la vista previa';
+    else if (!fallo) {
       const cuerpo = el('div', { class: 'eq-cuerpo' });
       try {
-        if (p.tex.length > 20000) throw new Error('es demasiado larga para la vista previa');
         ka.render(p.tex, cuerpo, { displayMode: p.display, throwOnError: true, trust: false, strict: 'ignore', maxSize: 1000, maxExpand: 1000, macros: macrosEq() });
         g.className = 'eq-globo';
         g.append(cuerpo);
       } catch (x) { fallo = String((x && x.message) || x); }
     }
-    if (fallo) {
+    if (aviso || fallo) {
       g.className = 'eq-globo error';
-      g.append(el('div', { class: 'eq-msg', text: 'KaTeX no puede dibujar esta ecuación: ' + fallo }),
+      g.append(el('div', { class: 'eq-msg', text: aviso || ('KaTeX no puede dibujar esta ecuación: ' + fallo) }),
         el('div', { class: 'eq-nota', text: 'La compilación real con LaTeX puede ir bien: KaTeX no conoce todos los paquetes ni todas las órdenes.' }));
     }
-    EQ.vis = true; EQ.ini = r.ini;
+    EQ.vis = true; EQ.ini = posEnVentana(v.texto, r.ini, v.l0);
     colocarEq(g);
+    // las fuentes de KaTeX llegan después de dibujar: al cambiar el tamaño, se recoloca
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (n === EQ.n && EQ.vis) colocarEq(g); });
   }
   function programarEq() { clearTimeout(EQ.timer); EQ.timer = setTimeout(actualizarEq, 150); }
   function alternarEq() {
     EQ.activa = !EQ.activa;
     lsSet('editor_eq_previa', EQ.activa ? '1' : '0');
-    if (EQ.activa) programarEq(); else ocultarEq();
+    if (EQ.activa) { olvidarFalloEq(); programarEq(); } else ocultarEq();
     mensaje('Vista previa de ecuaciones ' + (EQ.activa ? 'activada' : 'desactivada'));
   }
   function iniciarEcuaciones() {
@@ -3346,9 +3389,11 @@
     cm.on('change', programarEq);
     cm.on('focus', programarEq);
     cm.on('blur', ocultarEq);
-    cm.on('swapDoc', () => { EQ.esc = null; ocultarEq(); });
+    cm.on('swapDoc', () => { soltarEsc(); ocultarEq(); });
     cm.on('scroll', () => { if (EQ.vis && EQ.globo) colocarEq(EQ.globo); });
-    cm.on('keydown', (c, e) => { if (e.key === 'Escape' && EQ.vis) { EQ.esc = EQ.ini; ocultarEq(); } });
+    cm.on('keydown', (c, e) => {
+      if (e.key === 'Escape' && EQ.vis) { soltarEsc(); EQ.esc = cm.setBookmark(EQ.ini, { insertLeft: true }); ocultarEq(); }
+    });
   }
 
   // --- Palabras de sesión y meta diaria (diferencias respecto a líneas base; sin IA)

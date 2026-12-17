@@ -43,3 +43,36 @@ def test_todo_en_comentario_no_cuenta():
 def test_otros_campos_intactos():
     r = server.extraer_todos(r"\todo[inline, author=Ana]{x}" "\n", "c.tex")[0]
     assert r == {"fichero": "c.tex", "linea": 1, "texto": "x", "inline": True, "tipo": "todo", "autor": "Ana"}
+
+
+def test_comentario_con_parentesis_sin_cerrar_o_anidado_no_tiene_autor():
+    t = ("% TODO(sin cerrar: revisar\n"
+         "% TODO(fix (x)): y\n"
+         "% TODO(revisar fig (3)): x\n")
+    assert autores(t) == [
+        (1, "", "(sin cerrar: revisar"),
+        (2, "", "(fix (x)): y"),
+        (3, "", "(revisar fig (3)): x"),
+    ]
+
+
+def test_autor_con_coma_en_comentario_es_un_solo_autor():
+    # Decision: lo que haya entre los parentesis es el autor tal cual, «Ana, Luis»; el filtro lo trata como uno
+    assert autores("% TODO(Ana, Luis): z\n") == [(1, "Ana, Luis", "z")]
+
+
+def test_todo_escapado_no_cuenta():
+    assert autores("50\\% TODO(Ana): no es un pendiente\n") == []
+
+
+def test_author_vacio_o_al_final_de_las_opciones():
+    t = (r"\todo[author=]{a}" "\n"
+         r"\todo[author={}, inline]{b}" "\n"
+         r"\todo[inline, author=Eva]{c}" "\n")
+    assert [x[1] for x in autores(t)] == ["", "", "Eva"]
+
+
+def test_author_solo_en_el_nivel_cero_de_las_opciones():
+    t = (r"\todo[caption={author=x}]{a}" "\n"
+         r"\todo[caption={author=x}, author=Eva]{b}" "\n")
+    assert [x[1] for x in autores(t)] == ["", "Eva"]

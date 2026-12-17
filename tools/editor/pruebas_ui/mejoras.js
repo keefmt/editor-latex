@@ -832,6 +832,9 @@ module.exports = [
     assert.ok(txt.includes('KaTeX no puede dibujar esta ecuación:') && txt.includes('comandoinexistente') && txt.includes('compilación real'), txt);
     await mover(2, 3);
     await b.espera(globo + "&&!document.querySelector('.eq-globo.error')&&!!document.querySelector('.eq-globo .katex .mathbf')", 'la macro \\mio del proyecto');
+    await b.ev("(()=>{window.__editor.cm.setValue('$'+'x+'.repeat(2500)+'y$\\n');return 1})()");
+    await mover(0, 10);
+    await b.espera(globo + "&&document.querySelector('.eq-globo').textContent.includes('Ecuación demasiado larga para la vista previa')", 'el límite de tamaño');
     await paleta(b, 'Vista previa de ecuaciones');
     await b.espera("document.querySelector('.eq-globo').hidden&&localStorage.getItem('editor_eq_previa')==='0'", 'apagada y guardada');
     await mover(2, 2);

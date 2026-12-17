@@ -78,7 +78,7 @@
       const cf = buscarCierre(t, r.ci, r.tipo, r.env);
       if (cf < 0) { i += salto; continue; }
       r.ini = i; r.cf = cf; r.fin = cf + r.cierre;
-      if (pos > r.ini && pos < r.fin) return r;
+      if (pos >= r.ci && pos < r.fin) return r;   // el cursor, después de todo el delimitador de apertura
       i = r.fin;
     }
     return null;
@@ -179,7 +179,7 @@
   function parsearMacros(texto) {
     const t = quitarComentarios(texto);
     const out = {};
-    const re = /\\(newcommand|renewcommand|providecommand|DeclareMathOperator|def)(\*?)[ \t]*/g;
+    const re = /\\(newcommand|renewcommand|providecommand|DeclareMathOperator|def)(\*?)\s*/g;
     let m;
     while ((m = re.exec(t))) {
       let i = re.lastIndex, nombre;
@@ -202,6 +202,7 @@
       } else if (t[i] === '#') continue;
       const cuerpo = leerGrupo(t, i);
       if (!cuerpo) continue;
+      if (new RegExp(nombre.replace('\\', '\\\\') + '(?![A-Za-z])').test(cuerpo.txt)) continue;   // se llama a sí misma
       out[nombre] = m[1] === 'DeclareMathOperator'
         ? '\\operatorname' + m[2] + '{' + cuerpo.txt + '}'
         : siunitx(cuerpo.txt);

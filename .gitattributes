@@ -3,3 +3,4 @@
 *.png binary
 
 tools/editor/static/vendor/katex/** -text
+tools/editor/static/vendor/katex/fonts/** binary

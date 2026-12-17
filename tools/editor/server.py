@@ -758,31 +758,31 @@ def api_search(q):
 
 
 RE_TODO_CMD = re.compile(r"\\(?:todo|TODO)\b")
-RE_TODO_COM = re.compile(r"(?<!\\)%\s*(TODO|FIXME)\b(?:\(([^)]*)\))?[:\s-]*(.*)$", re.I)
-RE_TODO_AUTOR = re.compile(r"(?<![\w])author\s*=\s*", re.I)
+RE_TODO_COM = re.compile(r"(?<!\\)%\s*(TODO|FIXME)\b(?:\(([^()\n]{0,40})\))?[:\s-]*(.*)$", re.I)
+RE_TODO_AUTOR = re.compile(r"\s*author\s*=\s*(.*)$", re.I | re.S)
 
 
 def _autor_de_opciones(opc):
-    """Valor de author=.. en las opciones de \\todo (con o sin llaves). '' si no hay."""
+    """Valor de author=.. entre las opciones de \\todo, solo en el nivel 0 de llaves (con o sin llaves). '' si no hay o esta vacio."""
     if not opc:
         return ""
-    m = RE_TODO_AUTOR.search(opc)
-    if not m:
-        return ""
-    cuerpo, _ = _grupo(opc, m.end())
-    if cuerpo is None:
-        resto = opc[m.end():]
-        nivel, fin = 0, len(resto)
-        for k, c in enumerate(resto):
-            if c == "{":
-                nivel += 1
-            elif c == "}":
-                nivel -= 1
-            elif c == "," and nivel <= 0:
-                fin = k
-                break
-        cuerpo = resto[:fin]
-    return " ".join(cuerpo.split())
+    piezas, nivel, ini = [], 0, 0
+    for k, c in enumerate(opc):
+        if c == "{":
+            nivel += 1
+        elif c == "}":
+            nivel -= 1
+        elif c == "," and nivel <= 0:
+            piezas.append(opc[ini:k])
+            ini = k + 1
+    piezas.append(opc[ini:])
+    for p in piezas:
+        m = RE_TODO_AUTOR.match(p)
+        if m:
+            valor = m.group(1).strip()
+            cuerpo, _ = _grupo(valor, 0) if valor.startswith("{") else (None, 0)
+            return " ".join((valor if cuerpo is None else cuerpo).split())
+    return ""
 
 
 def _enmascarar_comentarios(t):
