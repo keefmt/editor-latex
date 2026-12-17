@@ -259,6 +259,34 @@
   }
   cm.addKeyMap(trasBarra);
 
+  // Ctrl+B / Ctrl+I: envuelve la selección en \textbf{…} o \textit{…}; si ya lo está, lo quita. Sin selección abre la orden
+  // vacía con el cursor dentro, y repetirlo con el cursor en una orden vacía la quita
+  const equilibrado = (t) => { let n = 0; for (let i = 0; i < t.length; i++) { if (t[i] === '\\') i++; else if (t[i] === '{') n++; else if (t[i] === '}' && --n < 0) return false; } return n === 0; };
+  function alternarOrden(orden) {
+    if (cm.getOption('readOnly')) return;
+    const pre = '\\' + orden + '{', marcas = [];
+    cm.operation(() => {
+      const rangos = cm.listSelections().map((r) => ({ de: cm.getRange(r.from(), r.to()), desde: r.from(), hasta: r.to() }));
+      for (let i = rangos.length - 1; i >= 0; i--) {   // de abajo arriba: lo editado no mueve lo que falta
+        const { de, desde, hasta } = rangos[i];
+        const antes = cm.getRange({ line: desde.line, ch: Math.max(0, desde.ch - pre.length) }, desde);
+        const despues = cm.getRange(hasta, { line: hasta.line, ch: hasta.ch + 1 });
+        let ini = desde, fin = hasta, texto = pre + de + '}', desfase = pre.length, largo = de.length;
+        if (de.length > pre.length && de.startsWith(pre) && de.endsWith('}') && equilibrado(de.slice(pre.length, -1))) {
+          texto = de.slice(pre.length, -1); desfase = 0; largo = texto.length;   // la selección incluye la orden
+        } else if (antes === pre && despues === '}') {
+          ini = { line: desde.line, ch: desde.ch - pre.length }; fin = { line: hasta.line, ch: hasta.ch + 1 };
+          texto = de; desfase = 0;   // la orden rodea la selección
+        }
+        cm.replaceRange(texto, ini, fin);
+        const a = cm.posFromIndex(cm.indexFromPos(ini) + desfase), z = cm.posFromIndex(cm.indexFromPos(ini) + desfase + largo);
+        marcas.push(largo ? cm.markText(a, z, { clearWhenEmpty: false }) : cm.setBookmark(a));
+      }
+    });
+    cm.setSelections(marcas.reverse().map((m) => { const p = m.find(); m.clear(); return p.from ? { anchor: p.from, head: p.to } : { anchor: p, head: p }; }));
+  }
+  cm.addKeyMap({ 'Ctrl-B': () => alternarOrden('textbf'), 'Cmd-B': () => alternarOrden('textbf'), 'Ctrl-I': () => alternarOrden('textit'), 'Cmd-I': () => alternarOrden('textit') });
+
   // Títulos de sección en negrita: \section{…} con * y [corto] opcionales, en una sola línea y fuera de comentarios
   const RE_TITULO = /\\(?:part|chapter|section|subsection|subsubsection)(?![A-Za-z@])\*?\s*(?:\[[^\]]*\])?\s*\{/g;
   let tituloLinea = null, tituloRangos = [];
@@ -2537,6 +2565,7 @@
     { tipo: 'Esc', etq: 'Cerrar la búsqueda del fichero', grupo: 'Buscar' },
     { tipo: 'Ctrl+F', etq: 'Buscar en el PDF (con el foco en el PDF)', grupo: 'Buscar' },
     { tipo: 'Ctrl+clic', etq: 'Abrir la tabla, la etiqueta o la cita pulsada', grupo: 'Escribir' },
+    { tipo: 'Ctrl+B / Ctrl+I', etq: 'Negrita o cursiva en la selección; al repetir se quita', grupo: 'Escribir' },
     { tipo: 'Mayús+F8', etq: 'Ir al error anterior', grupo: 'Compilar y PDF' },
     { tipo: 'Doble clic', etq: 'En el PDF: ir al código de esa palabra', grupo: 'Compilar y PDF' },
     { tipo: 'Supr', etq: 'Cerrar la pestaña de fichero con el foco', grupo: 'Ficheros' },

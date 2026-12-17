@@ -52,6 +52,52 @@ const ERRORES = [
 const RARO = 'Package raro Error: algo | raro. | l.9 \\raro';
 
 module.exports = [
+  ['Ctrl+B y Ctrl+I ponen negrita y cursiva, y al repetir se quitan', async (b) => {
+    await b.fichero(C1);
+    const sel = (t) => b.ev(`(()=>{const c=window.__editor.cm,i=c.getValue().indexOf(${JSON.stringify(t)});c.focus();c.setSelection(c.posFromIndex(i),c.posFromIndex(i+${t.length}));return i})()`);
+    const sel0 = () => b.ev('window.__editor.cm.getSelection()');
+    const original = await b.texto();
+    await sel('tomates');
+    await b.tecla('b', 2);
+    assert.ok((await b.texto()).includes('Los \\textbf{tomates} crecen'), await b.texto());
+    assert.equal(await sel0(), 'tomates');                       // la selección queda dentro: repetir lo quita
+    await b.tecla('b', 2);
+    assert.equal(await b.texto(), original);
+    await b.tecla('i', 2);
+    assert.ok((await b.texto()).includes('Los \\textit{tomates} crecen'));
+    await b.tecla('b', 2);                                       // negrita dentro de cursiva
+    assert.ok((await b.texto()).includes('\\textit{\\textbf{tomates}}'));
+    await b.tecla('b', 2); await b.tecla('i', 2);
+    assert.equal(await b.texto(), original);
+    // Con las órdenes también dentro de la selección
+    await sel('tomates'); await b.tecla('b', 2);
+    await b.ev("(()=>{const c=window.__editor.cm,i=c.getValue().indexOf('\\\\textbf{tomates}');c.setSelection(c.posFromIndex(i),c.posFromIndex(i+16));return 1})()");
+    await b.tecla('b', 2);
+    assert.equal(await b.texto(), original);
+    // Una selección que ya es de la otra orden no se toca
+    await sel('Tierra suelta'); await b.tecla('i', 2); await b.tecla('b', 2);
+    assert.ok((await b.texto()).includes('\\textit{\\textbf{Tierra suelta}}'));
+    await b.ev('window.__editor.cm.undo();window.__editor.cm.undo();1');
+    // Sin selección: se abre la orden con el cursor dentro, y al repetir se quita si sigue vacía
+    await b.ev("(()=>{const c=window.__editor.cm;c.focus();c.setCursor(2,4);return 1})()");
+    await b.tecla('b', 2);
+    assert.equal(await b.ev('window.__editor.cm.getLine(2)'), 'Los \\textbf{}tomates crecen al sol.');
+    await b.tecla('b', 2);
+    assert.equal(await b.texto(), original);
+    assert.deepEqual(await b.ev('(()=>{const p=window.__editor.cm.getCursor();return [p.line,p.ch]})()'), [2, 4]);
+    await b.tecla('i', 2);
+    await b.escribir('x');
+    assert.equal(await b.ev('window.__editor.cm.getLine(2)'), 'Los \\textit{x}tomates crecen al sol.');
+    await b.ev('window.__editor.cm.undo();window.__editor.cm.undo();1');
+    assert.equal(await b.texto(), original);
+    // Varias selecciones a la vez
+    await b.ev("(()=>{const c=window.__editor.cm,t=c.getValue(),a=t.indexOf('tomates'),d=t.indexOf('Tierra');c.setSelections([{anchor:c.posFromIndex(a),head:c.posFromIndex(a+7)},{anchor:c.posFromIndex(d),head:c.posFromIndex(d+6)}]);return 1})()");
+    await b.tecla('b', 2);
+    assert.ok((await b.texto()).includes('\\textbf{tomates}') && (await b.texto()).includes('\\textbf{Tierra}'));
+    await b.tecla('b', 2);
+    assert.ok(!(await b.texto()).includes('\\textbf'), await b.texto());
+    assert.ok((await b.ev('window.__editor.cm.getSelections()')).join('|') === 'tomates|Tierra');
+  }],
   ['los errores frecuentes se explican en español y los desconocidos salen como antes', async (b) => {
     await b.fichero(C1);
     const errores = [...ERRORES.map((x) => x[0]), RARO].map((mensaje, i) => ({ fichero: C1, linea: i + 1, mensaje }));
