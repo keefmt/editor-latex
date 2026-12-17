@@ -194,13 +194,18 @@ Es una copia para leer o comentar: los cambios hechos en Word no vuelven al LaTe
 | Ctrl+J | Ver en el PDF la línea del cursor |
 | F8 / Mayús+F8 | Error siguiente / anterior |
 | Ctrl+F / Ctrl+H | Buscar / reemplazar en el fichero |
-| F3 | Coincidencia siguiente, con la búsqueda abierta |
+| F3 / Mayús+F3 | Coincidencia siguiente / anterior, con la búsqueda abierta |
+| Ctrl+F, con el foco en el PDF | Buscar en el PDF |
 | Ctrl+Mayús+F | Buscar en el proyecto |
+| Ctrl+B / Ctrl+I | Negrita / cursiva en la selección; al repetir se quita |
+| F12 o Ctrl+clic | Abrir la tabla, la etiqueta, la cita o el fichero que hay bajo el cursor |
+| Tab | Tras insertar una figura, pasar del pie a la etiqueta |
 | Ctrl+/ | Comentar o descomentar |
 | Ctrl+Q | Plegar o desplegar |
 | F2 | Cambiar el nombre del fichero seleccionado en la lista |
 | Alt+AvPág / Alt+RePág | Fichero abierto siguiente / anterior |
 | Alt+W | Cerrar el fichero |
+| Supr o clic central | Cerrar la pestaña de fichero con el foco / pulsada |
 | Alt+1 / Alt+2 | Mostrar u ocultar el panel izquierdo / derecho |
 | Alt+3 | Modo concentración |
 | Esc | Cerrar un diálogo |
