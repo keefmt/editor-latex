@@ -1,4 +1,6 @@
 """Pruebas de la compilacion sin LaTeX: lectura de errores, PDF bueno, auxiliares y cancelacion."""
+import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -262,12 +264,16 @@ def test_dos_compilaciones_a_la_vez_no(raiz):
 class Documento:
     """LaTeX, biber y makeglossaries de mentira: escriben los mismos auxiliares que los de verdad."""
     def __init__(self, raiz, monkeypatch):
-        self.raiz, self.b = raiz, raiz / "build"
+        self.raiz = raiz
         self.citas, self.siglas, self.titulos, self.dia = ["uno"], ["ph:3"], ["Intro"], "2026-12-16"
         self.avisos_biber, self.pasos, self.leido = "WARN - falta el año de uno\n", [], None
         (raiz / "bib" / "tesis.bib").write_text("@book{uno}", encoding="utf-8")
         monkeypatch.setattr(build, "lualatex", self.lualatex)
         monkeypatch.setattr(build, "run", self.run)
+
+    @property
+    def b(self):   # donde escribe LaTeX ahora: build/ o la carpeta de «solo este capitulo»
+        return build.carpeta_aux()
 
     def leer(self, nombre):
         p = self.b / nombre
@@ -382,6 +388,142 @@ def test_bib_guardado_mientras_corre_biber_se_vuelve_a_leer(doc):
 def test_de_cero_lo_hace_todo(doc):
     doc.compilar(fresh=True)
     assert doc.pasos == TODO
+
+
+# ------------------------------------------------------------ solo este capitulo, en su propia carpeta
+PUBLICADOS = ("main.pdf", "main.synctex.gz", "ultimo_ok.pdf", "ultimo_ok.synctex.gz", "ultimo_ok.json", "status.json")
+
+
+def auxiliares_completa(raiz):
+    """Todo lo que hay en build/ (sin la carpeta de solo) salvo lo que un solo publica a proposito."""
+    b = raiz / "build"
+    return {p.relative_to(b).as_posix(): p.read_bytes() for p in b.rglob("*")
+            if p.is_file() and p.name not in PUBLICADOS and p.relative_to(b).parts[0] != ".solo"}
+
+
+def con_lualatex(monkeypatch, doc, espiar):
+    original = doc.lualatex
+    monkeypatch.setattr(build, "lualatex", lambda only=None, sin_imagenes=False: (espiar(), original(only, sin_imagenes))[1])
+
+
+def test_solo_un_capitulo_no_toca_los_auxiliares_de_la_completa(doc, raiz):
+    (raiz / "build" / "capitulos").mkdir(exist_ok=True)
+    (raiz / "build" / "capitulos" / "uno.aux").write_text("capitulo completo", encoding="utf-8")
+    antes = auxiliares_completa(raiz)
+    doc.titulos.append("solo uno")        # lo que escribe LaTeX con \includeonly es distinto
+    assert build.build(4, only="capitulos/uno")["ok"]
+    assert auxiliares_completa(raiz) == antes
+    assert "solo uno" in (raiz / "build" / ".solo" / "main.aux").read_text(encoding="utf-8")
+    assert (raiz / "build" / ".solo" / "main.pasos.json").exists()
+
+
+def test_solo_publica_el_pdf_donde_lo_espera_el_editor_y_apunta_el_capitulo(doc, raiz):
+    (doc.b / "main.synctex.gz").write_bytes(b"completa")
+    build.build(4, only="capitulos/uno")
+    assert (raiz / "build" / "main.pdf").read_bytes() == PDF + FIN
+    assert json.loads((raiz / "build" / "ultimo_ok.json").read_text(encoding="utf-8"))["solo"] == "capitulos/uno"
+    assert server.pdf_visible().read_bytes() == (raiz / "build" / "ultimo_ok.pdf").read_bytes()
+    assert not (raiz / "build" / "main.synctex.gz").exists() or (raiz / "build" / "main.synctex.gz").read_bytes() != b"completa"
+
+
+def test_la_completa_despues_de_un_solo_no_repite_biber_ni_glosarios(doc, raiz):
+    doc.citas.append("dos")
+    (raiz / "bib" / "tesis.bib").write_text("@book{uno}@book{dos}", encoding="utf-8")
+    doc.pasos.clear()
+    build.build(4, only="capitulos/uno")                  # biber corre, pero en la carpeta de solo
+    assert "biber" in doc.pasos
+    doc.citas.remove("dos")
+    (raiz / "bib" / "tesis.bib").write_text("@book{uno}", encoding="utf-8")
+    doc.compilar()
+    assert doc.pasos == ["latex"]                         # antes: biber y glosarios otra vez
+
+
+def test_solo_repetido_con_el_mismo_capitulo_basta_una_pasada(doc, raiz):
+    build.build(4, only="capitulos/uno")
+    doc.pasos.clear()
+    build.build(4, only="capitulos/uno")
+    assert doc.pasos == ["latex"]
+
+
+def test_solo_lee_lo_que_dejo_la_completa_en_los_demas_capitulos(doc, raiz, monkeypatch):
+    (raiz / "build" / "capitulos").mkdir(exist_ok=True)
+    (raiz / "build" / "capitulos" / "dos.aux").write_text("\\newlabel{x}{{1}{2}}", encoding="utf-8")
+    visto = []
+    con_lualatex(monkeypatch, doc, lambda: visto.append(
+        ((build.carpeta_aux() / "capitulos" / "dos.aux").read_text(encoding="utf-8"), build.carpeta_aux().name)))
+    build.build(4, only="capitulos/uno")
+    assert visto[0] == ("\\newlabel{x}{{1}{2}}", ".solo")
+
+
+def test_la_huella_de_la_completa_ignora_la_carpeta_solo(doc, raiz):
+    antes = build.huellas_latex()
+    (raiz / "build" / ".solo").mkdir(exist_ok=True)
+    (raiz / "build" / ".solo" / "main.aux").write_text("otro")
+    assert build.huellas_latex() == antes
+
+
+def test_un_fallo_en_solo_deja_el_ultimo_pdf_bueno_y_la_completa_intacta(doc, raiz, monkeypatch):
+    bueno = (raiz / "build" / "ultimo_ok.pdf").read_bytes()
+    antes = auxiliares_completa(raiz)
+    monkeypatch.setattr(build, "lualatex", lambda only=None, sin_imagenes=False: (
+        (build.carpeta_aux() / "main.log").write_text("./capitulos/uno.tex:3: Undefined control sequence.\nl.3 \\mal\n", encoding="utf-8"), (1, ""))[1])
+    assert not build.build(4, only="capitulos/uno")["ok"]
+    assert (raiz / "build" / "ultimo_ok.pdf").read_bytes() == bueno == (raiz / "build" / "main.pdf").read_bytes()
+    assert auxiliares_completa(raiz) == antes
+    assert not (raiz / "build" / ".solo" / ".en_curso").exists()   # el error es del texto, no de los auxiliares
+
+
+def test_solo_interrumpido_solo_obliga_a_limpiar_su_carpeta(doc, raiz, monkeypatch):
+    (raiz / "build" / ".solo").mkdir(exist_ok=True)
+    (raiz / "build" / ".solo" / ".en_curso").write_text("1")
+    (raiz / "build" / ".solo" / "main.aux").write_text("roto")
+    visto = []
+    completa = (raiz / "build" / "main.aux").read_bytes()
+    con_lualatex(monkeypatch, doc, lambda: visto.append((build.carpeta_aux() / "main.aux").read_bytes()))
+    assert build.build(4, only="capitulos/uno")["ok"]
+    assert visto[0] == completa != b"roto"    # LaTeX parte de los de la completa, no de los rotos
+    assert (raiz / "build" / "main.aux").read_bytes() == completa
+
+
+def test_solo_no_arranca_con_los_auxiliares_de_una_completa_interrumpida(doc, raiz, monkeypatch):
+    (raiz / "build" / ".en_curso").write_text("1")
+    (raiz / "build" / "capitulos").mkdir(exist_ok=True)
+    (raiz / "build" / "capitulos" / "dos.aux").write_text("danado", encoding="utf-8")
+    visto = []
+    con_lualatex(monkeypatch, doc, lambda: visto.append((build.carpeta_aux() / "capitulos" / "dos.aux").exists()))
+    build.build(4, only="capitulos/uno")
+    assert visto and not any(visto)
+    assert (raiz / "build" / ".en_curso").read_text() == "1"      # la marca de la completa sigue como estaba
+
+
+def test_solo_deja_la_carpeta_de_trabajo_como_estaba(doc, raiz):
+    build.build(4, only="capitulos/uno")
+    assert build.carpeta_aux() == raiz / "build"
+
+
+@pytest.mark.skipif(shutil.which("lualatex") is None, reason="hace falta LaTeX")
+def test_con_latex_de_verdad_solo_y_completa_se_alternan_y_el_salto_va_en_los_dos_sentidos(raiz, monkeypatch):
+    real = build.run
+    monkeypatch.setattr(build, "run", lambda cmd, label, cwd=None: real(cmd, label, cwd or raiz))   # su valor por defecto es el ROOT de import
+    (raiz / "main.tex").write_text("\\documentclass{book}\n\\begin{document}\n\\include{capitulos/uno}\n\\include{capitulos/dos}\n\\end{document}\n", encoding="utf-8")
+    (raiz / "capitulos" / "uno.tex").write_text("\\chapter{Uno}\\label{c:uno}\nPrimer capitulo con ref a \\ref{c:dos}.\n", encoding="utf-8")
+    (raiz / "capitulos" / "dos.tex").write_text("\\chapter{Dos}\\label{c:dos}\nSegundo capitulo con ref a \\ref{c:uno}.\n\nOtra linea del segundo.\n", encoding="utf-8")
+    total = build.build(4)["paginas"]
+    assert total and total >= 3
+    completa = {p: (raiz / "build" / p).read_bytes() for p in ("main.aux", "main.toc", "capitulos/dos.aux", "main.pasos.json") if (raiz / "build" / p).exists()}
+    s = build.build(4, only="capitulos/dos")
+    assert s["ok"] and s["paginas"] < total
+    assert {p: (raiz / "build" / p).read_bytes() for p in completa} == completa      # la completa sigue como estaba
+    assert (raiz / "build" / ".solo" / "main.aux").is_file()
+    assert "2" in (raiz / "build" / ".solo" / "main.aux").read_text(encoding="utf-8")   # ref a otro capitulo, sin ??
+    assert "main.aux" in "".join((raiz / "build" / ".solo" / "main.log").read_text(encoding="utf-8", errors="replace").split())
+    for solo in (True, False):                                   # el salto, con el PDF de solo y con el completo
+        if not solo:
+            assert build.build(4)["paginas"] == total
+        r = server.api_synctex_ver({"path": ["capitulos/dos.tex"], "linea": ["4"], "col": ["3"]})
+        e = server.api_synctex_editar({"pagina": [str(r["pagina"])], "x": [str(r["h"] + 5)], "y": [str(r["v"] - 3)]})
+        assert (e["fichero"], e["linea"]) == ("capitulos/dos.tex", 4), (solo, r, e)
+    assert build.build(4)["segundos"] is not None
 
 
 # ------------------------------------------------------------ servidor

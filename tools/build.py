@@ -7,6 +7,8 @@ Escribe build/status.json siempre. Exit 0 si ok, 1 si error, 2 si ya hay otra en
 build/ultimo_ok.pdf es siempre el ultimo PDF completo: un error no lo toca.
 --sin-imagenes deja un recuadro del mismo tamanio en cada imagen de una figura.
 --fresh borra antes los auxiliares (conserva ultimo_ok.*); --clean borra todo build/.
+--only escribe sus auxiliares en build/.solo/ para no ensuciar los de la compilacion completa; el PDF
+resultante se publica igualmente en build/main.pdf.
 """
 import argparse
 import hashlib
@@ -27,11 +29,18 @@ from trabajo_win import Trabajo
 ROOT = Path(os.environ.get("EDITOR_PROYECTO") or Path(__file__).resolve().parent.parent).resolve()
 PRINCIPAL = os.environ.get("EDITOR_PRINCIPAL") or "main.tex"
 BUILD = ROOT / "build"
+SOLO = ".solo"   # oculta: ninguna carpeta del proyecto puede llamarse asi
 JOB = "main"
+_modo = {"solo": False}
 TIMEOUT = 300
 # En TeX Live evita que TeX parta las lineas del log; MiKTeX lo ignora (ver unir_lineas)
 ENV = dict(os.environ, max_print_line="10000", error_line="254", half_error_line="238")
 SUMATRA = str(Path(__file__).resolve().parents[2] / "tools_ext" / "SumatraPDF" / "SumatraPDF-3.6.1-64.exe")
+
+
+def carpeta_aux():
+    """Donde escribe LaTeX: build/, o build/.solo/ al compilar solo un capitulo."""
+    return BUILD / SOLO if _modo["solo"] else BUILD
 
 
 def run(cmd, label, cwd=ROOT):
@@ -88,12 +97,12 @@ def carpetas_include():
     for f in ROOT.rglob("*.tex"):
         rel = f.parent.relative_to(ROOT)
         if rel.parts and rel.parts[0] not in ("build", "tools") and not any(x.startswith(".") for x in rel.parts):
-            (BUILD / rel).mkdir(parents=True, exist_ok=True)
+            (carpeta_aux() / rel).mkdir(parents=True, exist_ok=True)
 
 
 def bibtex():
     """Documentos con \\bibliography{...} en vez de biblatex. -> avisos (sus fallos no impiden ver el PDF)."""
-    rc, out = run(["bibtex", f"-include-directory={ROOT}", JOB], "bibtex", cwd=BUILD)
+    rc, out = run(["bibtex", f"-include-directory={ROOT}", JOB], "bibtex", cwd=carpeta_aux())
     if rc == -1:
         return [out]
     return ["bibtex: " + ln.strip() for ln in out.splitlines()
@@ -104,13 +113,13 @@ def lualatex(only=None, sin_imagenes=False):
     """Sin -halt-on-error: sigue tras un error y los da todos de una vez. El PDF que deja entonces no vale."""
     m = motor()
     return run([
-        m, "-output-directory=build", "-synctex=1", "-file-line-error",
+        m, f"-output-directory={carpeta_aux().relative_to(ROOT).as_posix()}", "-synctex=1", "-file-line-error",
         "-interaction=nonstopmode", f"-jobname={JOB}", entrada_tex(only, sin_imagenes),
     ], m)
 
 
 def read_log():
-    p = BUILD / f"{JOB}.log"
+    p = carpeta_aux() / f"{JOB}.log"
     return p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
 
 
@@ -272,7 +281,7 @@ def situar_en_origen(e):
 
 def leer_aux():
     try:
-        return (BUILD / f"{JOB}.aux").read_text(encoding="utf-8", errors="replace")
+        return (carpeta_aux() / f"{JOB}.aux").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
 
@@ -314,6 +323,22 @@ def copiar(origen, destino):
             os.unlink(tmp)
 
 
+def publicar_solo():
+    """El PDF de un solo capitulo (y su synctex) se deja en build/, donde lo busca el editor."""
+    if carpeta_aux() == BUILD:
+        return
+    for ext in (".pdf", ".synctex.gz"):
+        try:
+            copiar(carpeta_aux() / (JOB + ext), BUILD / (JOB + ext))
+        except OSError:
+            if ext == ".pdf":
+                raise
+            try:
+                (BUILD / (JOB + ext)).unlink()   # sin synctex nuevo, el viejo no corresponde a este PDF
+            except OSError:
+                pass
+
+
 def guardar_bueno(status, only, sin_imagenes=False):
     copiar(BUILD / f"{JOB}.pdf", BUILD / f"{BUENO}.pdf")
     sync = BUILD / f"{JOB}.synctex.gz"
@@ -338,7 +363,7 @@ def recuperar_bueno():
 
 def borrar_auxiliares():
     """Solo lo que genera LaTeX: un proyecto ajeno puede tener otras cosas en su build/."""
-    for p in sorted(BUILD.rglob("*"), key=lambda x: -len(x.parts)):
+    for p in sorted(carpeta_aux().rglob("*"), key=lambda x: -len(x.parts)):
         if p.name == MARCA or p.name.startswith(BUENO + "."):
             continue
         if p.is_file() and p.suffix != ".aux" and not p.name.startswith((JOB + ".", "status.json")):
@@ -368,18 +393,20 @@ def huella(p):
 
 def huellas_latex():
     """Si una pasada los deja como estaban, repetirla daria el mismo PDF."""
-    return {str(p): huella(p) for p in BUILD.rglob("*")
-            if p.is_file() and p.suffix not in NO_LEE and p.name != MARCA}
+    base = carpeta_aux()
+    return {str(p): huella(p) for p in base.rglob("*")
+            if p.is_file() and p.suffix not in NO_LEE and p.name != MARCA
+            and not (base == BUILD and p.relative_to(base).parts[0] == SOLO)}
 
 
 def huellas_biber():
     """-> (entradas, salidas)."""
     try:
-        bcf = (BUILD / f"{JOB}.bcf").read_text(encoding="utf-8", errors="replace")
+        bcf = (carpeta_aux() / f"{JOB}.bcf").read_text(encoding="utf-8", errors="replace")
     except OSError:
         bcf = ""
     bibs = [ROOT / b for b in re.findall(r"<bcf:datasource[^>]*>([^<]+)</bcf:datasource>", bcf)]
-    return [huella(p) for p in (BUILD / f"{JOB}.bcf", *bibs)], [huella(BUILD / f"{JOB}.bbl")]
+    return [huella(p) for p in (carpeta_aux() / f"{JOB}.bcf", *bibs)], [huella(carpeta_aux() / f"{JOB}.bbl")]
 
 
 def huellas_glosarios():
@@ -387,13 +414,14 @@ def huellas_glosarios():
     aux = leer_aux()
     tipos = re.findall(r"^\\@newglossary\{[^}]*\}\{[^}]*\}\{([^}]*)\}\{([^}]*)\}", aux, re.M)
     orden = re.findall(r"^\\@(?:istfilename|glsorder)\{.*", aux, re.M)
-    return ([huella(BUILD / f"{JOB}.ist"), *orden] + [huella(BUILD / f"{JOB}.{e}") for _, e in tipos],
-            [huella(BUILD / f"{JOB}.{s}") for s, _ in tipos])
+    base = carpeta_aux()
+    return ([huella(base / f"{JOB}.ist"), *orden] + [huella(base / f"{JOB}.{e}") for _, e in tipos],
+            [huella(base / f"{JOB}.{s}") for s, _ in tipos])
 
 
 def leer_pasos():
     try:
-        d = json.loads((BUILD / PASOS).read_text(encoding="utf-8"))
+        d = json.loads((carpeta_aux() / PASOS).read_text(encoding="utf-8"))
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -410,15 +438,18 @@ def ya_hecho(paso, huellas):
 def anotar_paso(paso, huellas, avisos=()):
     d = leer_pasos()
     d[paso] = {"entradas": huellas[0], "salidas": huellas[1], "avisos": list(avisos)}
-    (BUILD / PASOS).write_text(json.dumps(d), encoding="utf-8")
+    (carpeta_aux() / PASOS).write_text(json.dumps(d), encoding="utf-8")
 
 
 class Turno:
     """Una sola compilacion a la vez, y memoria de si la anterior acabo bien.
 
     El fichero queda bloqueado mientras dura la compilacion (Windows lo libera si el proceso
-    muere). Si al tomarlo tiene contenido, la anterior se interrumpio o dejo auxiliares daniados."""
-    def __init__(self):
+    muere). Si al tomarlo tiene contenido, la anterior se interrumpio o dejo auxiliares daniados.
+    Un solo capitulo comparte el bloqueo pero lleva su propia marca, en build/.solo/, y no toca la de la completa.
+    completa_sucia: la marca de la completa, sea cual sea la compilacion que empieza."""
+    def __init__(self, solo=False):
+        self.solo = solo
         self.fd = os.open(BUILD / MARCA, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0))
         try:
             if sys.platform == "win32":
@@ -427,22 +458,62 @@ class Turno:
         except OSError:
             os.close(self.fd)
             raise
-        self.sucio = bool(os.read(self.fd, 1))
+        self.completa_sucia = bool(os.read(self.fd, 1))
         os.lseek(self.fd, 0, os.SEEK_SET)
-        os.write(self.fd, b"1")
+        if solo:
+            marca = carpeta_aux() / MARCA
+            marca.parent.mkdir(parents=True, exist_ok=True)
+            self.sucio = marca.exists()
+            marca.write_bytes(b"1")
+        else:
+            self.sucio = self.completa_sucia
+            os.write(self.fd, b"1")
 
     def soltar(self, limpio):
         if limpio:
-            os.ftruncate(self.fd, 0)
+            if self.solo:
+                try:
+                    (carpeta_aux() / MARCA).unlink()
+                except OSError:
+                    pass
+            else:
+                os.ftruncate(self.fd, 0)
         os.close(self.fd)
+
+
+# Lo que un solo capitulo necesita de los demas: numeros, paginas, indices, bibliografia y siglas ya hechos
+SEMILLA = {".aux", ".toc", ".lof", ".lot", ".out", ".bbl", ".acr", ".gls"}
+
+
+def sembrar_solo(turno):
+    """Un solo capitulo parte de lo que dejo la ultima compilacion completa (con \\includeonly, LaTeX lee
+    de los demas capitulos su .aux), pero escribe en su carpeta: build/ no se toca. Solo se copia lo que la
+    completa ha escrito despues de la ultima copia. Si la completa quedo interrumpida, sus auxiliares no valen."""
+    if not turno.solo or turno.completa_sucia:
+        return
+    destino = carpeta_aux()
+    for p in BUILD.rglob("*"):
+        rel = p.relative_to(BUILD)
+        if rel.parts[0] == SOLO or p.suffix not in SEMILLA or not p.is_file():
+            continue
+        try:
+            d = destino / rel
+            if d.exists() and d.stat().st_mtime_ns >= p.stat().st_mtime_ns:
+                continue   # el de solo es mas reciente que el de la completa: ya parte de el, y no hay que repetir pasadas
+            d.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(p, d)
+        except OSError:
+            pass
 
 
 def build(max_passes, only=None, fresh=False, sin_imagenes=False):
     """-> status, o None si ya hay otra compilacion en curso."""
     BUILD.mkdir(exist_ok=True)
+    _modo["solo"] = bool(only)
     try:
-        turno = Turno()
+        turno = Turno(solo=bool(only))
     except OSError:
+        _modo["solo"] = False
         return None
     status = {"ok": False, "auxiliares_fiables": False}
     try:
@@ -457,14 +528,17 @@ def build(max_passes, only=None, fresh=False, sin_imagenes=False):
         if fresh or turno.sucio:
             borrar_auxiliares()
         viejos = leer_aux() != ""
+        sembrar_solo(turno)
         status = compilar(max_passes, only, sin_imagenes)
         if status.pop("por_auxiliares", False) and viejos:   # restos de la version anterior: una vez mas, desde cero
             borrar_auxiliares()
+            sembrar_solo(turno)
             status = compilar(max_passes, only, sin_imagenes)
             status.pop("por_auxiliares", None)
         return status
     finally:
         turno.soltar(status.pop("auxiliares_fiables"))
+        _modo["solo"] = False
 
 
 def compilar(max_passes, only, sin_imagenes=False):
@@ -478,7 +552,7 @@ def compilar(max_passes, only, sin_imagenes=False):
         """fallos: None si todo fue bien; si no, errores propios (lista vacia = buscarlos en el log)."""
         log = read_log()
         r = parse_log(log)
-        ok = fallos is None and pdf_completo(BUILD / f"{JOB}.pdf")
+        ok = fallos is None and pdf_completo(carpeta_aux() / f"{JOB}.pdf")
         del_log = [] if ok or fallos else r["errores"]
         errores = (fallos or []) + del_log
         if not ok and not errores:
@@ -498,6 +572,7 @@ def compilar(max_passes, only, sin_imagenes=False):
             overfull=r["overfull"], paginas=r["paginas"] if ok else None)
         if ok:
             try:
+                publicar_solo()
                 guardar_bueno(status, only, sin_imagenes)
             except OSError as e:
                 status["avisos"].append(f"No se pudo actualizar {BUENO}.pdf: {e}")
@@ -517,7 +592,7 @@ def compilar(max_passes, only, sin_imagenes=False):
     # documento tiene bibliografia o siglas; si ya no las tiene, los viejos harian fallar a biber o a makeglossaries
     for ext in (".log", ".bcf", ".glo", ".acn"):
         try:
-            (BUILD / (JOB + ext)).unlink()
+            (carpeta_aux() / (JOB + ext)).unlink()
         except OSError:
             pass
     antes = huellas_latex()
@@ -529,13 +604,14 @@ def compilar(max_passes, only, sin_imagenes=False):
     ran_biber = ran_gloss = False
     while True:
         need = False
-        if not ran_biber and (BUILD / f"{JOB}.bcf").exists():
+        if not ran_biber and (carpeta_aux() / f"{JOB}.bcf").exists():
             ran_biber = need = True
             huellas = huellas_biber()   # antes de biber: si el .bib se guarda mientras corre, se repetira
             if ya_hecho("biber", huellas):
                 extra += leer_pasos()["biber"]["avisos"]
             else:
-                rc, out = run(["biber", "--input-directory", "build", "--output-directory", "build", JOB], "biber")
+                destino = carpeta_aux().relative_to(ROOT).as_posix()
+                rc, out = run(["biber", "--input-directory", destino, "--output-directory", destino, JOB], "biber")
                 if rc != 0:
                     return finish(propio(out) if rc == -1 else errores_biber(out))
                 avisos = [l.strip() for l in out.splitlines() if "WARN" in l]
@@ -544,10 +620,10 @@ def compilar(max_passes, only, sin_imagenes=False):
         elif not ran_biber and "\\bibdata" in leer_aux():
             ran_biber = need = True
             extra += bibtex()
-        if not ran_gloss and any(has_content(BUILD / f"{JOB}{e}") for e in (".glo", ".acn")):
+        if not ran_gloss and any(has_content(carpeta_aux() / f"{JOB}{e}") for e in (".glo", ".acn")):
             ran_gloss = need = True
             if not ya_hecho("glosarios", huellas_glosarios()):
-                rc, out = run(["makeglossaries-lite", JOB], "makeglossaries-lite", cwd=BUILD)
+                rc, out = run(["makeglossaries-lite", JOB], "makeglossaries-lite", cwd=carpeta_aux())
                 if rc != 0:
                     return finish(propio(out if rc == -1 else "makeglossaries-lite falló: " + out.strip()[-500:]))
                 anotar_paso("glosarios", huellas_glosarios())
