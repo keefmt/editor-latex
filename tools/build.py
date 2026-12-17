@@ -363,7 +363,10 @@ def recuperar_bueno():
 
 def borrar_auxiliares():
     """Solo lo que genera LaTeX: un proyecto ajeno puede tener otras cosas en su build/."""
-    for p in sorted(carpeta_aux().rglob("*"), key=lambda x: -len(x.parts)):
+    base = carpeta_aux()
+    for p in sorted(base.rglob("*"), key=lambda x: -len(x.parts)):
+        if base == BUILD and p.relative_to(base).parts[0] == SOLO:
+            continue   # la carpeta de solo tiene sus propios auxiliares
         if p.name == MARCA or p.name.startswith(BUENO + "."):
             continue
         if p.is_file() and p.suffix != ".aux" and not p.name.startswith((JOB + ".", "status.json")):
