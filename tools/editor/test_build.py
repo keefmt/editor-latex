@@ -75,6 +75,30 @@ def test_pdf_bloqueado_se_explica():
     assert len(r["errores"]) == 1 and "otro programa" in r["errores"][0]["mensaje"]
 
 
+def test_fichero_que_falta_se_nombra_aunque_haya_otros_errores():
+    r = build.parse_log("./a.tex:2: Undefined control sequence.\nl.2 \\malo\n           \n"
+                        "! LaTeX Error: File `partes/uno.tex' not found.\n\nEnter file name: \n./main.tex:5: Emergency stop.\n"
+                        "<read *> \n         \nl.5 \\input{partes/uno}\n")
+    assert [e["mensaje"] for e in r["errores"]] == [
+        "Undefined control sequence. | l.2 \\malo", "LaTeX Error: File `partes/uno.tex' not found. | l.5 \\input{partes/uno}"]
+    assert r["errores"][1]["linea"] == 5
+
+
+def test_llave_sin_cerrar_ensena_el_texto_que_quedo_abierto():
+    log = ("Runaway argument?\n{tomates \\par rojos y verdes. \n%s File ended while scanning use of \\emph .\n"
+           "<inserted text> \n                \\par \n%s")
+    r = build.parse_log(log % ("./main.tex:3:", "l.3 \\include{cap/uno}\n"))
+    assert r["errores"] == [{"fichero": "main.tex", "linea": 3, "mensaje":
+                             "File ended while scanning use of \\emph . | l.3 \\include{cap/uno}\n{tomates \\par rojos y verdes."}]
+    r = build.parse_log(log % ("!", "<*> main.tex\n"))
+    assert r["errores"][0]["mensaje"] == "File ended while scanning use of \\emph . | {tomates \\par rojos y verdes."
+
+
+def test_orden_que_falla_dentro_de_otra():
+    r = build.parse_log("./a.tex:5: Undefined control sequence.\n\\mia ->\\interna \n                \nl.5 Uso \\mia\n")
+    assert r["errores"][0]["mensaje"] == "Undefined control sequence. | l.5 Uso \\mia\n\\mia ->\\interna"
+
+
 def test_errores_biber():
     base = "INFO - Looking for bibtex file 'bib/tesis.bib' for section 0\n"
     r = build.errores_biber(base + "ERROR - BibTeX subsystem: C:\\T\\a_1.utf8, line 11, syntax error: found \"author\"\n")
@@ -116,6 +140,77 @@ def test_primer_error_conserva_un_pdf_sin_ultimo_ok(raiz, monkeypatch, fresh):
     latex(raiz, monkeypatch, rc=1, log="./a.tex:1: Error\n", pdf=PDF + b"a medias")
     assert not build.build(4, fresh=fresh)["ok"]
     assert server.pdf_visible().read_bytes() == viejo
+
+
+def test_un_pdf_con_errores_no_pasa_por_bueno(raiz, monkeypatch):
+    """Sin -halt-on-error LaTeX acaba el PDF aunque haya errores: entero, pero mal."""
+    latex(raiz, monkeypatch, rc=1, log="./a.tex:1: Error\n", pdf=PDF + b"con errores" + FIN)
+    for _ in range(2):                         # la segunda vez tampoco se guarda como bueno
+        assert not build.build(4)["ok"]
+        assert server.info_pdf() is None
+        with pytest.raises(server.ApiError):
+            server.pdf_visible()
+    latex(raiz, monkeypatch)
+    assert build.build(4)["ok"]
+    bueno = server.pdf_visible().read_bytes()
+    latex(raiz, monkeypatch, rc=1, log="./a.tex:1: Error\n", pdf=PDF + b"con errores" + FIN)
+    assert not build.build(4)["ok"]
+    assert server.pdf_visible().read_bytes() == bueno == (raiz / "build" / "main.pdf").read_bytes()
+
+
+def test_se_ven_todos_los_errores_sin_repetir_y_diez_como_mucho(raiz, monkeypatch):
+    latex(raiz, monkeypatch, rc=1, log="./a.tex:1: Uno\n./a.tex:1: Uno\n./b.tex:2: Dos\n")
+    s = build.build(4)
+    assert [(e["fichero"], e["mensaje"]) for e in s["errores"]] == [("a.tex", "Uno"), ("b.tex", "Dos")]
+    assert s["errores_de_mas"] == 0
+    latex(raiz, monkeypatch, rc=1, log="".join(f"./a.tex:{n}: Error\n" for n in range(1, 14)))
+    s = build.build(4)
+    assert [e["linea"] for e in s["errores"]] == list(range(1, 11)) and s["errores_de_mas"] == 3
+
+
+def test_si_falla_no_avisa_de_los_pasos_que_no_se_han_hecho(raiz, monkeypatch):
+    avisos = ["LaTeX Warning: Empty bibliography on input line 24.", "LaTeX Warning: There were undefined references.",
+              "LaTeX Warning: Label(s) may have changed. Rerun to get cross-references right.",
+              "Package rerunfilecheck Warning: File `main.out' has changed.", "Package biblatex Warning: Please (re)run Biber on the file:"]
+    log = "\n".join(avisos + ["LaTeX Warning: Otra cosa."]) + "\n"
+    latex(raiz, monkeypatch, rc=1, log=log + "./a.tex:1: Error\n")
+    assert build.build(4)["avisos"] == ["LaTeX Warning: Otra cosa."]
+    latex(raiz, monkeypatch, log=log)
+    assert build.build(4)["avisos"] == avisos + ["LaTeX Warning: Otra cosa."]
+
+
+def test_un_error_sin_linea_no_se_pierde_entre_los_demas():
+    r = build.parse_log("./a.tex:1: Uno\nl.1 x\nRunaway argument?\n{abierto \n! File ended while scanning use of \\textbf .\n"
+                        "! Emergency stop.\n!  ==> Fatal error occurred, no output PDF file produced!\n")
+    assert [e["mensaje"] for e in r["errores"]] == ["Uno | l.1 x", "File ended while scanning use of \\textbf . | {abierto"]
+    assert [e["mensaje"] for e in build.parse_log("! Emergency stop.\n")["errores"]] == ["Emergency stop."]
+
+
+def test_tras_un_fallo_no_queda_el_synctex_del_pdf_con_errores(raiz, monkeypatch):
+    latex(raiz, monkeypatch)
+    assert build.build(4)["ok"]
+    sync = raiz / "build" / "main.synctex.gz"
+    latex(raiz, monkeypatch, rc=1, log="./a.tex:1: Error\n", antes=lambda: sync.write_bytes(b"con errores"))
+    build.build(4)
+    assert not sync.exists()
+
+
+def test_la_pista_de_un_fichero_generado_va_antes_del_codigo(raiz):
+    e = build.situar_en_origen({"fichero": "build/main.toc", "linea": 1, "mensaje": "Undefined control sequence. | l.1 \\malo"})
+    assert e["mensaje"] == ("Undefined control sequence. (viene de el título de una sección) · Corrige el origen y vuelve a compilar."
+                            " | l.1 \\malo")
+
+
+def test_el_contexto_de_un_error_no_es_el_del_siguiente():
+    r = build.parse_log("./a.tex:1: Sin contexto\n./a.tex:9: Otro\nl.9 aqui\n")
+    assert [e["mensaje"] for e in r["errores"]] == ["Sin contexto", "Otro | l.9 aqui"]
+
+
+def test_latex_no_se_para_en_el_primer_error(raiz, monkeypatch):
+    visto = []
+    monkeypatch.setattr(build, "run", lambda cmd, label, cwd=None: (visto.extend(cmd), (0, ""))[1])
+    build.lualatex()
+    assert "-halt-on-error" not in visto and "-interaction=nonstopmode" in visto
 
 
 def test_pdf_a_medias_no_se_muestra(raiz):

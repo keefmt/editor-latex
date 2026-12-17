@@ -20,7 +20,133 @@ const titulo = (b, t, ms) => b.espera(`!document.getElementById('modal-fondo').h
 const enZip = (z) => JSON.parse(spawnSync('py', ['-I', '-c', 'import zipfile,sys,json;print(json.dumps(sorted(zipfile.ZipFile(sys.argv[1]).namelist())))', z], { encoding: 'utf8' }).stdout);
 const paleta = async (b, t) => { await b.tecla('k', 2); await b.escribir(t); await dormir(150); await b.tecla('Enter'); };
 
+// Mensajes reales de LuaLaTeX, tal como los entrega build.py, y lo que debe leerse
+const ERRORES = [
+  ['Undefined control sequence. | l.170 The \\badcomand', 'La orden \\badcomand no existe', 'The \\badcomand'],
+  ['Undefined control sequence. | l.5 Uso \\mia\n\\mia ->\\interna', 'La orden \\interna, que usa \\mia, no existe', 'Uso \\mia\n\\mia ->\\interna'],
+  ['Undefined control sequence. | l.5 \\section{Soil \\mala}', 'Una orden de esta línea no existe', '\\section{Soil \\mala}'],
+  ['Missing $ inserted. | l.5 Agua H_', 'El signo _ solo vale dentro de una fórmula', 'Agua H_'],
+  ['Missing $ inserted. | l.6', 'Falta un $', ''],
+  ["Too many }'s. | l.5 Texto}", 'Sobra una llave }', 'Texto}'],
+  ['Extra }, or forgotten $. | l.5 {$x}', 'Falta cerrar $ antes de esta llave }, o la llave sobra', '{$x}'],
+  ['Missing number, treated as zero. | l.5 \\\\ [a', 'LaTeX esperaba aquí un número o una medida', '\\\\ [a'],
+  ['Paragraph ended before \\emph was complete. | l.6\n{tomates', 'Hay una línea en blanco dentro de \\emph, o falta cerrar su llave', '\n{tomates'],
+  ['File ended while scanning use of \\emph . | l.3 \\include{cap/uno}\n{tomates \\par rojos', 'Falta cerrar una llave en \\emph', '\\include{cap/uno}\n{tomates \\par rojos'],
+  ['File ended while scanning use of \\@footnotetext. | {Texto', 'Falta cerrar una llave.', '{Texto'],
+  ['LaTeX Error: Environment figurra undefined. | l.5 \\begin{figurra}', 'El entorno figurra no existe', '\\begin{figurra}'],
+  ['LaTeX Error: \\begin{itemize} on input line 5 ended by \\end{enumerate}. | l.7 \\end{enumerate}', 'El entorno itemize, abierto en la línea 5, se cierra con \\end{enumerate}', '\\end{enumerate}'],
+  ['LaTeX Error: \\begin{itemize} on input line 5 ended by \\end{document}. | l.7 \\end{document}', 'Falta \\end{itemize}: el entorno se abre en la línea 5', '\\end{document}'],
+  ['LaTeX Error: \\begin{document} ended by \\end{figurra}. | l.7 \\end{figurra}', 'Sobra \\end{figurra}', '\\end{figurra}'],
+  ["LaTeX Error: File `no_existe' not found. | l.5 \\includegraphics{no_existe}", 'No se encuentra el fichero no_existe', '\\includegraphics{no_existe}'],
+  ["LaTeX Error: File `noexiste.sty' not found. | l.3 \\begin", 'No se encuentra el paquete noexiste', '\\begin'],
+  ['Misplaced alignment tab character &. | l.5 Salt &', 'Aquí no puede ir un &', 'Salt &'],
+  ['Extra alignment tab has been changed to \\cr. | l.6 a & b &', 'Esta fila tiene más columnas que la tabla', 'a & b &'],
+  ["You can't use `macro parameter character #' in horizontal mode. | l.5 Item #", 'Aquí no puede ir un #', 'Item #'],
+  ['LaTeX Error: Lonely \\item--perhaps a missing list environment. | l.5 \\item s', 'Hay un \\item fuera de una lista', '\\item s'],
+  ["LaTeX Error: Something's wrong--perhaps a missing \\item. | l.7 \\end{itemize}", 'Falta un \\item', '\\end{itemize}'],
+  ['Double subscript. | l.5 $x_1_', 'Hay dos subíndices seguidos', '$x_1_'],
+  ['Illegal unit of measure (pt inserted). | l.5 \\hspace{3}', 'Falta una medida o su unidad', '\\hspace{3}'],
+  ['LaTeX Error: \\caption outside float. | l.5 \\caption', 'Hay un \\caption fuera de una figura o tabla', '\\caption'],
+  ['LaTeX Error: Command \\mia already defined. | l.5 \\newcommand{\\mia}{x}', 'La orden \\mia ya existe', '\\newcommand{\\mia}{x}'],
+];
+const RARO = 'Package raro Error: algo | raro. | l.9 \\raro';
+
 module.exports = [
+  ['los errores frecuentes se explican en español y los desconocidos salen como antes', async (b) => {
+    await b.fichero(C1);
+    const errores = [...ERRORES.map((x) => x[0]), RARO].map((mensaje, i) => ({ fichero: C1, linea: i + 1, mensaje }));
+    await b.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).startsWith('/api/build')?Promise.resolve(new Response(${JSON.stringify(JSON.stringify({ ok: false, segundos: 1, errores, avisos: [], pdf: null }))},{headers:{'Content-Type':'application/json'}})):f(u,o);return 1})()`);
+    await b.compilar();
+    const filas = await b.ev("[...document.querySelectorAll('#lista-build .entrada')].map(x=>({t:(x.querySelector('strong')||{}).textContent,c:(x.querySelector('code')||{}).textContent,d:x.querySelector('.donde').textContent,o:(x.querySelector('.orig')||{}).textContent,todo:x.textContent}))");
+    assert.equal(filas.length, errores.length);
+    ERRORES.forEach(([m, titulo, codigo], i) => {
+      const f = filas[i];
+      assert.ok(f.t && f.t.startsWith(titulo), `${m} -> ${f.t}`);
+      assert.equal(f.c || '', codigo);
+      assert.equal(f.d, `${C1}:${i + 1}`);
+      assert.equal(f.o, 'LaTeX: ' + m.split(' | ')[0].replace('LaTeX Error: ', ''));   // el mensaje original no se pierde
+    });
+    const raro = filas[ERRORES.length];
+    assert.ok(!raro.t && raro.todo === `${C1}:${errores.length}${RARO}`, raro.todo);
+    await b.tecla('F8');
+    await b.espera("document.getElementById('mensaje').textContent.includes('La orden \\\\badcomand no existe')", 'la explicación con F8');
+  }],
+  ['F12 y Ctrl+clic abren la tabla, la etiqueta o la cita que hay bajo el cursor', async (b, e) => {
+    const en = (donde) => b.espera(`(()=>{const e=window.__editor,p=e.cm.getCursor();return e.state.path+':'+(p.line+1)===${JSON.stringify(donde)}})()`, 'llegar a ' + donde);
+    // Pone el cursor en medio del texto dado y pulsa F12 (o hace Ctrl+clic encima)
+    const poner = (t) => b.ev(`(()=>{const c=window.__editor.cm,i=c.getValue().indexOf(${JSON.stringify(t)});c.focus();c.setCursor(c.posFromIndex(i+${Math.floor(t.length / 2)}));return i})()`);
+    const f12 = async (t) => { assert.ok(await poner(t) >= 0, t); await b.tecla('F12'); };
+    const ctrlClic = async (t, dx = 0) => {
+      await poner(t);
+      const r = await b.ev("(()=>{const c=window.__editor.cm;c.scrollIntoView(null,80);const r=c.cursorCoords(true,'window');return [r.left,(r.top+r.bottom)/2]})()");
+      for (const type of ['mousePressed', 'mouseReleased']) await b.send('Input.dispatchMouseEvent', { type, x: r[0] + dx, y: r[1], button: 'left', clickCount: 1, modifiers: 2 });
+    };
+    await b.fichero(C1);
+    await f12('tablas/cap01/y'); await en('tablas/cap01/y.tex:1');
+    await b.fichero(C1); await f12('ch:riego'); await en(C2 + ':1');
+    await b.fichero(C1); await f12('garcia2020'); await en('bib/tesis.bib:1');
+    await b.fichero(C1); await f12('lopez2021'); await en('bib/tesis.bib:7');      // la segunda de una lista partida en dos líneas
+    await b.fichero(C1); await f12('tab:y'); await en('tablas/cap01/y.tex:3');
+    await b.fichero(C1); await f12('cref{ch'); await en(C2 + ':1');                // con el cursor en la propia orden
+    await b.fichero(C1); await ctrlClic('lopez2021'); await en('bib/tesis.bib:7');
+    // Una etiqueta recién escrita, aún sin guardar, en el mismo fichero
+    await b.fichero(C1); await b.alFinal(); await b.escribir('\n\\label{sec:nueva');
+    await f12('sec:nueva}, '); await en(C1 + ':13');
+    // Lo que no existe se dice; fuera de una orden también, y no se mueve nada
+    await f12('fig:nada'); await b.espera("document.getElementById('mensaje').textContent.includes('fig:nada')", 'el aviso');
+    assert.equal(await b.ev('window.__editor.state.path'), C1);
+    await f12('ver el agua'); await b.espera("/Pon el cursor/.test(document.getElementById('mensaje').textContent)", 'no confundir el texto de \\hyperref con una etiqueta');
+    await f12('fig:nada'); await b.espera("document.getElementById('mensaje').textContent.includes('fig:nada')", 'el aviso otra vez');
+    await f12('tomates'); await b.espera("/Pon el cursor/.test(document.getElementById('mensaje').textContent)", 'la ayuda');
+    assert.equal(await b.ev('window.__editor.cm.getCursor().line'), 2);
+    // Ctrl+clic sobre texto normal, o a la derecha de la línea, sigue añadiendo un cursor
+    await ctrlClic('tomates', 40);
+    assert.equal(await b.ev('window.__editor.cm.listSelections().length'), 2);
+    await b.ev("window.__editor.cm.setCursor(0,0);1");
+    await ctrlClic('Fin \\cref{ch:riego}', 400);
+    await dormir(300);
+    assert.equal(await b.ev('window.__editor.state.path'), C1);
+  }, { ficheros: { ...MINITESIS,
+    [C1]: '\\chapter{El huerto}\\label{ch:huerto}\n\nLos tomates crecen al sol, \\cref{ch:riego, tab:y}.\n\\parencite[véase][p.~3]{garcia2020,\n  lopez2021}\n\\input{tablas/cap01/y}\n'
+      + 'Texto \\cref{sec:nueva}, \\ref{fig:nada}.\n\nFin \\cref{ch:riego}\n\nMás \\hyperref[ch:riego]{ver el agua}.\n',
+    'tablas/cap01/y.tex': '\\begin{table}\n  \\caption{PLACEHOLDER}\n  \\label{tab:y}\n\\end{table}\n',
+    'bib/tesis.bib': MINITESIS['bib/tesis.bib'] + '\n@book{lopez2021,\n  title = {Riego},\n}\n' } }],
+  ['con varios errores se ven todos en una compilación y el PDF bueno no cambia', async (b, e) => {
+    const roto = (n) => MINITESIS[C2] + '\n' + Array.from({ length: n }, (_, i) => `Uno \\mal${'abcdefghijklm'[i]} aquí.\n`).join('\n');
+    await b.fichero(C1);
+    assert.ok((await b.compilar()).ok);
+    const bueno = fs.readFileSync(e.ruta('build/ultimo_ok.pdf'));
+    e.escribir(C1, MINITESIS[C1].replace('Suelo', 'Suelo \\malo'));
+    e.escribir(C2, roto(1));
+    await b.abrir(); await b.fichero(C1);
+    let r = await b.compilar();
+    assert.deepEqual(r.errores.map((x) => x.fichero), [C1, C2]);
+    assert.equal(await b.txt('estado-build').then((t) => t.slice(0, 9)), '2 errores');
+    assert.ok(bueno.equals(fs.readFileSync(e.ruta('build/ultimo_ok.pdf'))) && bueno.equals(fs.readFileSync(e.ruta('build/main.pdf'))), 'ha cambiado el PDF bueno');
+    await b.tecla('F8'); await b.tecla('F8');
+    await b.espera(`window.__editor.state.path==='${C2}'`, 'F8 hasta el segundo error');
+    e.escribir(C1, MINITESIS[C1]);
+    e.escribir(C2, roto(13));
+    await b.abrir(); await b.fichero(C1);
+    r = await b.compilar();
+    assert.equal(r.errores.length, 10);
+    assert.equal(await b.txt('estado-build').then((t) => t.slice(0, 10)), '13 errores');
+    assert.ok((await b.txt('lista-build')).includes('Hay 3 errores más'));
+    e.escribir(C2, MINITESIS[C2]);
+    await b.abrir(); await b.fichero(C1);
+    r = await b.compilar();
+    assert.ok(r.ok, JSON.stringify(r.errores));
+    assert.ok(!e.leer('build/main.toc').includes('malo'), 'el índice conserva el título roto');
+  }, { ficheros: { ...MINITESIS, 'main.tex': MINITESIS['main.tex'].replace('\\begin{document}\n', '\\begin{document}\n\\tableofcontents\n') } }],
+  ['un error de verdad se explica, y al pulsarlo se va a su línea', async (b, e) => {
+    e.escribir(C2, MINITESIS[C2] + '\nAgua H_2O en el riego.\n');
+    await b.fichero(C1);
+    const r = await b.compilar();
+    assert.equal(r.ok, false);
+    assert.equal(await b.ev("document.querySelector('#lista-build .entrada strong').textContent.slice(0,44)"), 'El signo _ solo vale dentro de una fórmula. ');
+    await b.clic('#lista-build .entrada');
+    await b.espera(`window.__editor.state.path==='${C2}'&&window.__editor.cm.getCursor().line===4`, 'ir al error');
+  }],
   ['copia de seguridad: pide la carpeta, guarda antes lo escrito y la recuerda', async (b, e) => {
     const elegir = await ventanaFalsa(b, e), destino = path.join(e.raiz, 'copias ñ');
     fs.mkdirSync(destino);

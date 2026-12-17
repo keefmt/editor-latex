@@ -109,7 +109,7 @@ async function entorno(opciones = {}) {
 }
 
 const TECLAS = { Enter: [13, '\r'], Escape: [27], Tab: [9], Backspace: [8], Delete: [46], End: [35], Home: [36], ArrowLeft: [37],
-  ArrowUp: [38], ArrowRight: [39], ArrowDown: [40], PageUp: [33], PageDown: [34], F1: [112], F2: [113], F3: [114], F8: [119] };
+  ArrowUp: [38], ArrowRight: [39], ArrowDown: [40], PageUp: [33], PageDown: [34], F1: [112], F2: [113], F3: [114], F8: [119], F12: [123] };
 
 async function navegador(e, { ancho = 1366, alto = 768 } = {}) {
   const perfil = fs.mkdtempSync(path.join(e.raiz, 'edge_'));

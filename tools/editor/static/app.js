@@ -414,6 +414,40 @@
     cm.focus();
   }
 
+  // --- F12 y Ctrl+clic: abrir la tabla, la etiqueta o la cita que hay bajo el cursor
+  const RE_ORDEN_ARGS = /\\([A-Za-z]+)\*?(?:\s*(?:\[[^\]]*\]|\{[^{}]*\}))+/g;
+  const TIPOS_DESTINO = [[/^(?:input|include)$/, 'fichero'], [/^(?!href$|hyperref$)[A-Za-z]*ref(?:range)?$/, 'etiqueta'], [/cite/i, 'cita']];
+  // -> {tipo, clave} o null. Mira unas líneas alrededor: una lista de citas puede ir partida
+  function destinoEn(pos) {
+    const desde = { line: Math.max(0, pos.line - 5), ch: 0 };
+    const t = cm.getRange(desde, { line: pos.line + 6, ch: 0 }), en = cm.getRange(desde, pos).length;
+    for (const m of t.matchAll(RE_ORDEN_ARGS)) {
+      if (en < m.index || en > m.index + m[0].length) continue;
+      const tipo = (TIPOS_DESTINO.find(([re]) => re.test(m[1])) || [])[1];
+      if (!tipo) continue;
+      const args = [...m[0].matchAll(/\{([^{}]*)\}/g)].map((a) => ({ ini: m.index + a.index + 1, txt: a[1] }));
+      const a = args.find((x) => en >= x.ini && en <= x.ini + x.txt.length) || args[0];
+      if (!a) continue;
+      const i = Math.max(0, en - a.ini), dentro = i <= a.txt.length && en >= a.ini;
+      const clave = (dentro ? a.txt.slice(a.txt.lastIndexOf(',', i - 1) + 1) : a.txt).split(',')[0].trim();
+      if (clave) return { tipo, clave };
+    }
+    return null;
+  }
+  async function irADestino(d) {
+    if (!d) { mensaje('Pon el cursor en un \\input, una referencia o una cita.'); return; }
+    if (!(await guardarSiSucio())) return;   // el servidor busca en el disco
+    const r = await api('GET', '/api/definicion?tipo=' + d.tipo + '&clave=' + encodeURIComponent(d.clave), undefined, T_FICHERO);
+    if (!r.ok) { mensaje(errTxt(r), true); return; }
+    await openFile(r.data.fichero, r.data.linea, { col: r.data.col });
+  }
+  cm.on('mousedown', (ed, e) => {
+    if (e.button !== 0 || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+    const pos = cm.coordsChar({ left: e.clientX, top: e.clientY }, 'window');
+    const d = pos.outside || Math.abs(pos.xRel) > cm.defaultCharWidth() ? null : destinoEn(pos);   // ni a la derecha del texto
+    if (d) { e.preventDefault(); irADestino(d); }   // si no hay nada que abrir, Ctrl+clic añade un cursor, como siempre
+  });
+
   const normPath = (p) => {
     let s = String(p || '').replace(/\\/g, '/');
     while (s.startsWith('./')) s = s.slice(2);
@@ -1051,6 +1085,55 @@
   }
   const contar = (x) => (Array.isArray(x) ? x.length : (x == null ? 0 : x));
 
+  // --- Errores frecuentes de LaTeX en español: patrón del mensaje y explicación (texto o función del patrón y del
+  // código). El servidor los da como «mensaje | l.N código»; los que no están aquí se enseñan tal cual.
+  const EXPLICA = [
+    [/^Undefined control sequence/, (m, cod) => {
+      const ultima = (s) => (/\\(?:[A-Za-z@]+|[^A-Za-z@\s])$/.exec(s.trim()) || [])[0];
+      const [fuera, dentro] = cod.split('\n'), o = ultima(dentro || fuera);
+      return !o ? 'Una orden de esta línea no existe. Revisa si está bien escrita.'
+        : dentro ? 'La orden ' + o + ', que usa ' + dentro.split(' ')[0] + ', no existe.'
+          : 'La orden ' + o + ' no existe. Revisa si está bien escrita o si falta su paquete.';
+    }],
+    [/^Missing \$ inserted/, (m, cod) => {
+      const s = /[_^]$/.exec(cod);
+      return s ? 'El signo ' + s[0] + ' solo vale dentro de una fórmula. Pon la fórmula entre $' + (s[0] === '_' ? ' o escribe \\_ si es texto.' : '.')
+        : 'Falta un $: hay una fórmula sin abrir o sin cerrar en esta línea o en el párrafo anterior.';
+    }],
+    [/^Too many \}'s/, 'Sobra una llave } o falta la que la abre.'],
+    [/^Extra \}, or forgotten (\S+?)\.?$/, (m) => 'Falta cerrar ' + m[1] + ' antes de esta llave }, o la llave sobra.'],
+    [/^Paragraph ended before (\\\S+)/, (m) =>
+      'Hay una línea en blanco dentro de ' + (m[1].includes('@') ? 'una orden' : m[1]) + ', o falta cerrar su llave. Abajo se ve el texto que queda abierto.'],
+    [/^File ended while scanning use of (\\\S+)/, (m) =>
+      'Falta cerrar una llave' + (m[1].includes('@') ? '.' : ' en ' + m[1] + '.') + ' Abajo se ve el texto que queda abierto.'],
+    [/^LaTeX Error: Environment (\S+) undefined/, (m) => 'El entorno ' + m[1] + ' no existe. Revisa si está bien escrito o si falta su paquete.'],
+    [/^LaTeX Error: \\begin\{document\} ended by (\\end\{[^}]*\})/, (m) => 'Sobra ' + m[1] + ' o falta su \\begin.'],
+    [/^LaTeX Error: \\begin\{([^}]*)\} on input line (\d+) ended by (\\end\{([^}]*)\})/, (m) => (m[4] === 'document'
+      ? 'Falta \\end{' + m[1] + '}: el entorno se abre en la línea ' + m[2] + ' y no se cierra.'
+      : 'El entorno ' + m[1] + ', abierto en la línea ' + m[2] + ', se cierra con ' + m[3] + '.')],
+    [/^LaTeX Error: File `([^']+)\.sty' not found/, (m) => 'No se encuentra el paquete ' + m[1] + '. Revisa el nombre o instálalo.'],
+    [/^LaTeX Error: File `([^']+)' not found/, (m) => 'No se encuentra el fichero ' + m[1] + '. Revisa el nombre y la carpeta.'],
+    [/^Misplaced alignment tab character &/, 'Aquí no puede ir un &. Si es texto, escribe \\&.'],
+    [/^Extra alignment tab/, 'Esta fila tiene más columnas que la tabla. Quita un & o añade una columna.'],
+    [/^You can't use `macro parameter character #'/, 'Aquí no puede ir un #. Si es texto, escribe \\#.'],
+    [/^LaTeX Error: Lonely \\item/, 'Hay un \\item fuera de una lista. Falta \\begin{itemize} o \\begin{enumerate}.'],
+    [/^LaTeX Error: Something's wrong--perhaps a missing \\item/, 'Falta un \\item: la lista está vacía o tiene texto antes del primero.'],
+    [/^Double (sub|super)script/, (m) => 'Hay dos ' + (m[1] === 'sub' ? 'subíndices' : 'superíndices') + ' seguidos. Agrúpalos con llaves.'],
+    [/^Missing number/, 'LaTeX esperaba aquí un número o una medida, por ejemplo 3cm.'],
+    [/^Illegal unit of measure/, 'Falta una medida o su unidad. Escribe, por ejemplo, 3cm.'],
+    [/^LaTeX Error: \\caption outside float/, 'Hay un \\caption fuera de una figura o tabla.'],
+    [/^LaTeX Error: Command (\\\S+) already defined/, (m) => 'La orden ' + m[1] + ' ya existe. Usa otro nombre, o \\renewcommand para cambiarla.'],
+  ];
+  function explicar(mensaje) {
+    const i = mensaje.indexOf(' | '), original = i < 0 ? mensaje : mensaje.slice(0, i);
+    const codigo = i < 0 ? '' : mensaje.slice(i + 3).replace(/^l\.\d+ ?/, '');
+    for (const [re, dice] of EXPLICA) {
+      const m = re.exec(original);
+      if (m) return { titulo: typeof dice === 'string' ? dice : dice(m, codigo), codigo, original };
+    }
+    return null;
+  }
+
   // --- Problemas de la última compilación: marcas en el margen (punto rojo para errores, ámbar para
   // citas y referencias sin resolver) y salto con F8. El servidor da los tres como {fichero, linea, mensaje}.
   // Cada uno lleva el LineHandle de su línea (h), que se mueve con las ediciones.
@@ -1095,7 +1178,7 @@
         for (const it of items || []) {
           const n = normItem(it);
           if (!n.fichero || !(n.linea > 0)) continue;
-          const p = { fichero: n.fichero, linea: n.linea, mensaje: n.mensaje, doc: null, h: null, error, item: it };
+          const p = { fichero: n.fichero, linea: n.linea, mensaje: (explicar(n.mensaje) || { titulo: n.mensaje }).titulo, doc: null, h: null, error, item: it };
           const e = abiertos.get(n.fichero);
           enlazar(p, e && e.doc);
           PROB.lista.push(p);
@@ -1147,7 +1230,7 @@
         + (d.solo ? ' (solo capítulo)' : '') + (d.pdf && d.pdf.sin_imagenes ? ' (sin imágenes)' : ''), sueltas || faltan ? 'aviso' : 'ok', true);
       recargarPdf(d.pdf);   // si falla no se recarga: se sigue viendo el anterior, en la misma página
     } else {
-      const n = contar(d.errores);
+      const n = contar(d.errores) + (d.errores_de_mas || 0);
       estadoBuild(n + (n === 1 ? ' error' : ' errores') + ' · ' + seg, 'error', true);
     }
     pintarLista();
@@ -1197,10 +1280,12 @@
     const n = normItem(it);
     const clic = !!(n.fichero && n.linea > 0);
     const donde = n.fichero ? n.fichero + (n.linea ? ':' + n.linea : '') : '';
+    const x = clase === 'error' ? explicar(n.mensaje) : null, sitio = donde ? el('span', { class: 'donde', text: donde }) : null;
     const fila = el('div', {
-      class: 'entrada ' + clase + (clic ? ' clic' : ''),
+      class: 'entrada ' + clase + (clic ? ' clic' : '') + (x ? ' explicada' : ''),
       role: clic ? 'button' : null, tabindex: clic ? '0' : null,
-    }, donde ? el('span', { class: 'donde', text: donde }) : null, el('span', { text: n.mensaje }));
+    }, ...(x ? [el('strong', { text: x.titulo }), sitio, x.codigo ? el('code', { text: x.codigo }) : null,
+      el('span', { class: 'orig', lang: 'en', text: 'LaTeX: ' + x.original.replace(/^LaTeX Error: /, '') })] : [sitio, el('span', { text: n.mensaje })]));
     // si el problema está en PROB.lista, la línea es la de ahora (las ediciones la mueven)
     return clic ? activable(fila, () => {
       const p = PROB.lista.find((x) => x.item === it);
@@ -1222,6 +1307,8 @@
       // Con b.ok falso LaTeX se detuvo a medias: citas y referencias indefinidas no son fiables (como en marcarBuild)
       c.append(...[
         seccion('Errores', b.errores, 'error', false),
+        b.errores_de_mas ? el('p', { class: 'ayuda', text: (b.errores_de_mas === 1 ? 'Hay 1 error más.' : 'Hay ' + b.errores_de_mas + ' errores más.')
+          + ' Corrige primero estos: los demás suelen ser consecuencia.' }) : null,
         b.ok ? seccion('Citas indefinidas', b.citas_indefinidas, 'error', false) : null,
         b.ok ? seccion('Referencias indefinidas', b.refs_indefinidas, 'error', false) : null,
         !b.ok && (contar(b.citas_indefinidas) || contar(b.refs_indefinidas))
@@ -1729,7 +1816,7 @@
   function actualizarInsignia() {
     const b = state.lastBuild, i = $('ptab-build-n');
     // Con b.ok falso las citas y referencias indefinidas no son fiables: solo cuentan los errores
-    const n = b ? contar(b.errores) + (b.ok ? contar(b.citas_indefinidas) + contar(b.refs_indefinidas) : 0) : 0;
+    const n = b ? contar(b.errores) + (b.errores_de_mas || 0) + (b.ok ? contar(b.citas_indefinidas) + contar(b.refs_indefinidas) : 0) : 0;
     i.hidden = !b;
     i.textContent = n ? String(n) : '';
     if (n) { i.removeAttribute('role'); i.removeAttribute('aria-label'); }
@@ -2449,6 +2536,7 @@
     { tipo: 'Enter', etq: 'Reemplazar, en el campo «Reemplazar por»', grupo: 'Buscar' },
     { tipo: 'Esc', etq: 'Cerrar la búsqueda del fichero', grupo: 'Buscar' },
     { tipo: 'Ctrl+F', etq: 'Buscar en el PDF (con el foco en el PDF)', grupo: 'Buscar' },
+    { tipo: 'Ctrl+clic', etq: 'Abrir la tabla, la etiqueta o la cita pulsada', grupo: 'Escribir' },
     { tipo: 'Mayús+F8', etq: 'Ir al error anterior', grupo: 'Compilar y PDF' },
     { tipo: 'Doble clic', etq: 'En el PDF: ir al código de esa palabra', grupo: 'Compilar y PDF' },
     { tipo: 'Supr', etq: 'Cerrar la pestaña de fichero con el foco', grupo: 'Ficheros' },
@@ -2541,6 +2629,7 @@
       { etq: 'Mostrar u ocultar el panel derecho', tipo: 'Alt+2', grupo: 'Ventana', ic: 'i-der', run: () => alternarPanel('panel') },
       { etq: 'Modo concentración', tipo: 'Alt+3', grupo: 'Ventana', ic: 'i-concentrar', run: () => concentrar() },
       { etq: 'Ir al error siguiente', tipo: 'F8', grupo: 'Compilar y PDF', ic: 'i-alerta', run: () => irAProblema(1) },
+      { etq: 'Abrir la tabla, la etiqueta o la cita bajo el cursor', tipo: 'F12', grupo: 'Escribir', ic: 'i-fichero', run: () => irADestino(destinoEn(cm.getCursor())), ok: () => !!state.path },
       { etq: 'Atajos de teclado', tipo: 'F1', grupo: 'Ventana', ic: 'i-lista', run: abrirAtajos },
       { etq: 'Cambiar de proyecto o crear uno nuevo', tipo: 'Acción', ic: 'i-carpeta', run: clic('btn-proyectos') },
       { etq: 'Abrir un proyecto desde un ZIP…', tipo: 'Acción', alias: 'importar overleaf', ic: 'i-zip', run: abrirZip },
@@ -2653,6 +2742,7 @@
         else if (!e.shiftKey && e.code === 'Digit3') atajo(() => concentrar());
         return;
       }
+      if (k === 'f12' && !ctrl && !e.shiftKey && cm.hasFocus()) { atajo(() => irADestino(destinoEn(cm.getCursor()))); return; }
       if (k === 'f8' && !ctrl) { atajo(() => irAProblema(e.shiftKey ? -1 : 1)); return; }
       if (k === 'f3' && !ctrl && busAbierta() && libre) { e.preventDefault(); e.stopPropagation(); buscarPaso(e.shiftKey ? -1 : 1); return; }
       if (!ctrl || e.altKey) return;

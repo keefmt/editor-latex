@@ -133,3 +133,30 @@ def test_buscar_envia_el_trozo_donde_esta_la_palabra():
 def test_los_pendientes_siguen_llegando_a_200_caracteres(raiz):
     (raiz / "capitulos" / "01_intro.tex").write_text("\\todo{" + "a" * 300 + "}\n", encoding="utf-8")
     assert "a" * 190 in str(server.api_todos())
+
+
+def ir(tipo, clave):
+    r = server.api_definicion({"tipo": [tipo], "clave": [clave]})
+    return r["fichero"], r["linea"], r["col"]
+
+
+def test_definicion_de_etiqueta_cita_y_fichero(raiz):
+    (raiz / "tablas" / "cap01").mkdir(parents=True)
+    (raiz / "tablas" / "cap01" / "y.tex").write_text("% \\label{tab:y}\n\n  \\label{tab:y}\n", encoding="utf-8")
+    (raiz / "bib").mkdir()
+    (raiz / "bib" / "a.bib").write_text("@book{uno,}\n", encoding="utf-8")
+    (raiz / "bib" / "tesis.bib").write_text("@comment{x}\n@book{otro,\n}\n\n@article{uno,\n}\n", encoding="utf-8")
+    assert ir("etiqueta", "tab:y") == ("tablas/cap01/y.tex", 3, 3)      # la del comentario no cuenta
+    assert ir("cita", "uno") == ("bib/tesis.bib", 5, 1)                 # la bibliografia de la tesis va primero
+    assert ir("fichero", "tablas/cap01/y") == ("tablas/cap01/y.tex", 0, 0)
+    assert ir("fichero", "./tablas/cap01/y.tex") == ("tablas/cap01/y.tex", 0, 0)
+
+
+@pytest.mark.parametrize("tipo,clave,codigo", [
+    ("etiqueta", "fig:nada", 404), ("cita", "nadie", 404), ("fichero", "tablas/nada", 404), ("fichero", "../fuera", 400),
+    ("fichero", "dibujo.pgf", 400), ("otra", "x", 400), ("etiqueta", "", 400)])
+def test_definicion_que_no_existe(raiz, tipo, clave, codigo):
+    (raiz / "dibujo.pgf").write_text("x", encoding="utf-8")
+    with pytest.raises(server.ApiError) as e:
+        ir(tipo, clave)
+    assert e.value.code == codigo

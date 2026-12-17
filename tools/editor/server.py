@@ -605,6 +605,35 @@ def tex_proyecto():
     return sorted(res, key=lambda x: x[0].lower())
 
 
+def api_definicion(q):
+    """Donde se define una etiqueta o una cita, o que fichero es el de un \\input. -> {fichero, linea, col}."""
+    tipo, clave = (q.get(k, [""])[0].strip() for k in ("tipo", "clave"))
+    if not clave or tipo not in ("etiqueta", "cita", "fichero"):
+        raise ApiError(400, "falta el tipo o la clave")
+    if tipo == "fichero":
+        full = next((f for f in (safe_rel(clave + ".tex"), safe_rel(clave)) if f.is_file()), None)
+        if not full:
+            raise ApiError(404, f"No se encuentra el fichero {clave}")
+        if full.suffix.lower() != ".tex":
+            raise ApiError(400, f"{clave} no es un fichero .tex: no se puede abrir aquí")
+        return {"fichero": rel_of(full), "linea": 0, "col": 0}
+    if tipo == "cita":
+        rx, ficheros = RE_ENTRADA, sorted(fuentes(".bib"), key=lambda x: x[0] != "bib/tesis.bib")
+    else:
+        rx, ficheros = RE_LABEL, tex_proyecto()
+    for rel, f in ficheros:
+        try:
+            t = decode(f.read_bytes())
+        except OSError:
+            continue
+        t = t if tipo == "cita" else _enmascarar_comentarios(t)
+        for m in rx.finditer(t):
+            if m.group(m.lastindex).strip() == clave:
+                i = m.start() + len(m.group()) - len(m.group().lstrip())   # RE_ENTRADA empieza en las lineas vacias
+                return {"fichero": rel, "linea": t.count("\n", 0, i) + 1, "col": i - t.rfind("\n", 0, i)}
+    raise ApiError(404, f"La cita '{clave}' no está en el .bib" if tipo == "cita" else f"No hay ningún \\label{{{clave}}}")
+
+
 def buscar_en_texto(texto, patron, rel, res, limite=MAX_BUSQUEDA):
     """Anade a res los resultados {fichero, linea, col, len, texto, desde, recortado} de un texto. Col 1-based;
     texto es el trozo de la linea que empieza en «desde» (0-based)."""
@@ -1890,6 +1919,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/tree": api_tree,
                 "/api/completions": api_completions,
                 "/api/search": lambda: api_search(q),
+                "/api/definicion": lambda: api_definicion(q),
                 "/api/todos": api_todos,
                 "/api/recursos": api_recursos,
                 "/api/wordcount": api_wordcount,

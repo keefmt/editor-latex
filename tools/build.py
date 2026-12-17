@@ -101,10 +101,11 @@ def bibtex():
 
 
 def lualatex(only=None, sin_imagenes=False):
+    """Sin -halt-on-error: sigue tras un error y los da todos de una vez. El PDF que deja entonces no vale."""
     m = motor()
     return run([
         m, "-output-directory=build", "-synctex=1", "-file-line-error",
-        "-interaction=nonstopmode", "-halt-on-error", f"-jobname={JOB}", entrada_tex(only, sin_imagenes),
+        "-interaction=nonstopmode", f"-jobname={JOB}", entrada_tex(only, sin_imagenes),
     ], m)
 
 
@@ -116,6 +117,7 @@ def read_log():
 RE_ERROR = re.compile(r"^(?:\./)?((?:[A-Za-z]:)?[^\s:][^:]*\.[A-Za-z]\w*):(\d+): (.*)$")
 RE_NO_UNIR = re.compile(r"^(?:\./)?(?:[A-Za-z]:)?[^\s:][^:]*\.[A-Za-z]\w*:\d+: |^! |^l\.\d+ |^Overfull|^Underfull")
 MAX_LINEA_LOG = 79
+MAX_ERRORES = 10   # los demas suelen ser consecuencia de los primeros
 
 
 def unir_lineas(log):
@@ -130,19 +132,33 @@ def unir_lineas(log):
     return res
 
 
+# Avisos que salen solo porque, con un error, no se llega a biber ni a la segunda pasada
+RE_PENDIENTE = re.compile(r"Empty bibliography|There were undefined|[Rr]erun|\(re\)run|rerunfilecheck")
+
+
 def es_generado(fichero):
     """Fichero que escribe la propia compilacion (no lo edita el autor)."""
     return re.search(r"(?:^|/)build/|\.(?:aux|toc|lof|lot|out|bbl|acr|gls|glo|acn)$", fichero) is not None
+
+
+def abierto(lines, i, sep):
+    """Texto que quedo sin cerrar (LaTeX lo escribe justo antes del error i), con sep delante; o ''."""
+    return sep + lines[i - 1].strip()[:200] if i > 1 and lines[i - 2].startswith("Runaway ") else ""
 
 
 def parse_log(log):
     res = {"errores": [], "avisos": [], "citas_indefinidas": [],
            "refs_indefinidas": [], "overfull": 0, "paginas": None}
     lines = unir_lineas(log)
+    falta = ""   # fichero que LaTeX no encuentra: lo dice sin linea y luego se para con «Emergency stop»
     for i, ln in enumerate(lines):
+        if ln.startswith("! LaTeX Error: File"):
+            falta = ln[2:].strip()
         m = RE_ERROR.match(ln)
         if m:
             fich, msg = m.group(1), m.group(3).strip()
+            if msg == "Emergency stop." and falta:
+                msg, falta = falta, ""
             if msg.startswith("==> Fatal") or (msg == "Emergency stop." and res["errores"]):
                 continue
             if fich.startswith("uild/"):   # MiKTeX pierde la primera letra de build/
@@ -151,10 +167,16 @@ def parse_log(log):
                 msg = ("No se puede escribir el PDF: otro programa lo tiene abierto (por ejemplo, "
                        "Adobe Reader). Ciérralo y vuelve a compilar.")
             else:
-                ctx = next((x for x in lines[i + 1:i + 12] if re.match(r"l\.\d+ ", x)), None)
+                ctx = next((x for x in lines[i + 1:i + 12] if re.match(r"l\.\d+ ", x) or RE_ERROR.match(x)), "")
+                ctx = "" if RE_ERROR.match(ctx) else ctx   # ya es el error siguiente
                 if ctx:
                     msg += " | " + ctx.strip()
-            res["errores"].append({"fichero": fich, "linea": int(m.group(2)), "mensaje": msg})
+                if ctx and msg.startswith("Undefined control sequence") and re.match(r"\\\S+ .*->", lines[i + 1]):
+                    msg += "\n" + lines[i + 1].strip()   # la orden que falla esta dentro de otra
+                msg += abierto(lines, i, "\n" if ctx else " | ")
+            e = {"fichero": fich, "linea": int(m.group(2)), "mensaje": msg}
+            if e not in res["errores"]:   # LaTeX repite el mismo, p. ej., en cada uso de un titulo
+                res["errores"].append(e)
             continue
         if ln.startswith("Overfull \\hbox"):
             res["overfull"] += 1
@@ -170,11 +192,12 @@ def parse_log(log):
         m = re.search(r"Output written on .*\((\d+) pages?", ln)
         if m:
             res["paginas"] = int(m.group(1))
-    # Fallo fatal sin formato file-line-error
-    if not res["errores"]:
-        m = re.search(r"^! (.*)$", "\n".join(lines), re.M)
-        if m:
-            res["errores"].append({"fichero": "", "linea": 0, "mensaje": m.group(1)})
+    # Errores sin formato file-line-error: LaTeX ya no tenia ningun fichero abierto
+    for i, ln in enumerate(lines):
+        msg = ln[2:].strip()
+        if ln.startswith("! ") and not msg.startswith(("==> Fatal", "LaTeX Error: File")) and (
+                msg != "Emergency stop." or not res["errores"]):
+            res["errores"].append({"fichero": "", "linea": 0, "mensaje": msg + abierto(lines, i, " | ")})
     return res
 
 
@@ -242,8 +265,9 @@ def situar_en_origen(e):
                     "mensaje": f"Error en la entrada '{claves[-1]}': {e['mensaje']}"}
     pista = {".toc": "el título de una sección", ".lof": "el pie de una figura", ".lot": "el pie de una tabla",
              ".out": "el título de una sección"}.get(ext)
-    return {**e, "mensaje": e["mensaje"] + (f" (viene de {pista})" if pista else "")
-            + " · Corrige el origen y vuelve a compilar."}
+    msg, barra, codigo = e["mensaje"].partition(" | ")
+    return {**e, "mensaje": msg + (f" (viene de {pista})" if pista else "")
+            + " · Corrige el origen y vuelve a compilar." + barra + codigo}
 
 
 def leer_aux():
@@ -301,13 +325,15 @@ def guardar_bueno(status, only, sin_imagenes=False):
 
 
 def recuperar_bueno():
-    """Tras un fallo deja en main.pdf el ultimo PDF completo."""
+    """Tras un fallo deja en main.pdf el ultimo PDF completo; si no lo hay, quita el que tiene errores."""
     for ext in (".pdf", ".synctex.gz"):
-        if (BUILD / (BUENO + ext)).exists():
-            try:
+        try:
+            if (BUILD / (BUENO + ext)).exists():
                 copiar(BUILD / (BUENO + ext), BUILD / (JOB + ext))
-            except OSError:
-                pass
+            else:
+                (BUILD / (JOB + ext)).unlink()
+        except OSError:
+            pass
 
 
 def borrar_auxiliares():
@@ -464,7 +490,9 @@ def compilar(max_passes, only, sin_imagenes=False):
         status["auxiliares_fiables"] = ok or bool(del_log) and not generado
         status["por_auxiliares"] = generado
         status.update(
-            ok=ok, errores=[situar_en_origen(e) for e in errores], avisos=r["avisos"] + extra,
+            ok=ok, errores=[situar_en_origen(e) for e in errores[:MAX_ERRORES]],
+            errores_de_mas=max(0, len(errores) - MAX_ERRORES),
+            avisos=[a for a in r["avisos"] if ok or not RE_PENDIENTE.search(a)] + extra,
             citas_indefinidas=sorted(set(r["citas_indefinidas"])),
             refs_indefinidas=sorted(set(r["refs_indefinidas"])),
             overfull=r["overfull"], paginas=r["paginas"] if ok else None)
@@ -545,7 +573,7 @@ def human(s, quiet):
               f"avisos={len(s['avisos'])}, citas indef={len(s['citas_indefinidas'])}, "
               f"refs indef={len(s['refs_indefinidas'])}")
     else:
-        print(f"ERROR ({len(s['errores'])})")
+        print(f"ERROR ({len(s['errores']) + s['errores_de_mas']})")
         for e in s["errores"]:
             print(f"  {e['fichero']}:{e['linea']}: {e['mensaje']}")
 
