@@ -1846,6 +1846,45 @@
   }
   $('btn-copia').addEventListener('click', copiaSeguridad);
 
+  /* Actualizar la aplicación desde GitHub: comprueba, enseña las novedades y pide permiso. No reinicia nada */
+  let actualizando = false;
+  async function actualizarApp() {
+    if (actualizando) return;
+    const btn = $('btn-actualizar'), txt = btn.querySelector('span');
+    const poner = (t, nueva) => { txt.textContent = t; btn.classList.toggle('primario', !!nueva); };
+    const cerrar = [{ texto: 'Cerrar', valor: false, cls: 'primario' }];
+    actualizando = true; btn.disabled = true; poner('Buscando…');
+    let r;
+    try { r = await api('GET', '/api/actualizar_estado', undefined, 120000); }
+    finally { btn.disabled = false; }
+    try {
+      if (!r.ok) { poner('Actualizar'); await dialogo('No se pudo comprobar', el('p', { text: errTxt(r) }), cerrar); return; }
+      const e = r.data;
+      if (e.estado === 'al_dia') { poner('Al día'); await dialogo('La aplicación está al día', el('p', { text: 'Versión ' + e.version_local + '. No hay nada que instalar.' }), cerrar); poner('Actualizar'); return; }
+      if (e.estado !== 'nueva') { poner('Actualizar'); await dialogo('No se puede actualizar desde aquí', el('p', { text: e.mensaje || errTxt(r) }), cerrar); return; }
+      poner('Hay versión nueva', true);
+      const lista = el('ul', null, ...e.novedades.map((n) => el('li', { text: n })));
+      const bloqueado = e.cambios_locales.length > 0;
+      const ok = await dialogo('Hay una versión nueva', el('div', null,
+        el('p', { text: e.commits + (e.commits === 1 ? ' cambio' : ' cambios') + ' en GitHub (' + e.version_local + ' → ' + e.version_remota + ').' }),
+        lista,
+        e.requiere_instalar.length > 0 && el('div', { class: 'caja-aviso', text: 'Esta versión cambia ' + e.requiere_instalar.join(', ') + ': después de actualizar, ejecuta instalar.cmd otra vez.' }),
+        bloqueado && el('div', { class: 'caja-aviso', text: 'No se puede actualizar: hay ficheros de la aplicación modificados (' + e.cambios_locales.slice(0, 6).join(', ') + '). Guárdalos con git o descártalos.' }),
+        el('p', { class: 'ayuda', text: 'Tus proyectos y tu configuración no cambian. Al terminar tendrás que cerrar abrir.cmd y volver a abrirlo.' })),
+      bloqueado ? cerrar : [{ texto: 'Ahora no', valor: false }, { texto: 'Actualizar', valor: true, cls: 'primario' }]);
+      if (!ok || bloqueado) return;
+      btn.disabled = true; poner('Instalando…');
+      const a = await api('POST', '/api/actualizar_aplicar', {}, 120000);
+      btn.disabled = false;
+      if (!a.ok) { poner('Actualizar'); await dialogo('No se ha actualizado', el('p', { text: errTxt(a) }), cerrar); return; }
+      poner('Reinicia para usarla', true);
+      await dialogo('Actualización instalada', el('div', null,
+        el('p', { text: 'Ya tienes la versión ' + a.data.version_local + '. Para usarla: cierra la ventana negra de abrir.cmd (Ctrl+C), vuelve a abrir abrir.cmd y recarga esta página.' }),
+        a.data.requiere_instalar.length > 0 && el('div', { class: 'caja-aviso', text: 'Cambió ' + a.data.requiere_instalar.join(', ') + ': ejecuta también instalar.cmd antes de abrir la aplicación.' })), cerrar);
+    } finally { actualizando = false; btn.disabled = false; }
+  }
+  $('btn-actualizar').addEventListener('click', actualizarApp);
+
   /* ===================== 12b. Interfaz: tema, paneles, separadores, barra de estado ===================== */
   // Tema claro/oscuro: el atributo ya lo puso el script inline de <head>
   function iniciarTema() {
