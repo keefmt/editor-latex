@@ -43,8 +43,9 @@ def _num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def normalizar(clave, valor):
-    """-> el valor limpio, o Fallo con un mensaje en español."""
+def normalizar(clave, valor, comprobar=True):
+    """-> el valor limpio, o Fallo con un mensaje en español. comprobar=False no mira el disco (al leer lo guardado:
+    una unidad desconectada no debe borrar el ajuste ni hacer esperar)."""
     e = ESQUEMA.get(clave)
     if e is None:
         raise Fallo(f"No existe el ajuste «{clave}».")
@@ -82,11 +83,13 @@ def normalizar(clave, valor):
     valor = valor.strip().strip('"')   # «Copiar como ruta de acceso» la pone entre comillas
     if not valor:
         return ""
+    if valor.startswith(("\\\\", "//")):
+        raise Fallo(f"{etq}: el programa debe estar en este equipo, no en una carpeta de red.")
     if not os.path.isabs(valor):
         raise Fallo(f"{etq}: la ruta debe ser completa, por ejemplo C:\\Programas\\SumatraPDF\\SumatraPDF.exe.")
     if not valor.lower().endswith(".exe"):
         raise Fallo(f"{etq}: debe ser un programa .exe.")
-    if not Path(valor).is_file():
+    if comprobar and not Path(valor).is_file():
         raise Fallo(f"{etq}: no existe {valor}.")
     return valor
 
@@ -109,7 +112,7 @@ def guardados(cfg):
         if k not in ESQUEMA:
             continue
         try:
-            res[k] = normalizar(k, v)
+            res[k] = normalizar(k, v, comprobar=False)
         except Fallo:
             pass
     return res

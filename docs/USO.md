@@ -170,7 +170,7 @@ Reúne en un solo sitio lo que se puede cambiar sin tocar código. Se abre desde
 | Corrector ortográfico | El corrector del navegador dentro del editor | Activado |
 | Autoguardado y su espera | Guardar solo tras dejar de escribir; si lo apagas, guarda con Ctrl+S (el texto sigue a salvo como borrador) | Activado, 2,5 s |
 | Tiempo máximo de compilación | Cuánto puede durar cada paso (LuaLaTeX, Biber, glosarios) antes de detenerse | 300 s |
-| Ruta de SumatraPDF | El visor externo del menú de compilación; vacío es el que trae la aplicación | Vacío |
+| Ruta de SumatraPDF | El visor externo del menú de compilación; vacío es el que trae la aplicación. Debe ser un `.exe` de este equipo, no de una carpeta de red | Vacío |
 | Copia automática de cada fichero | Cada cuánto se guarda una copia de un fichero en el Historial | 600 s |
 | Copias automáticas que se conservan siempre | Las más recientes; de las anteriores queda la última de cada día. Si bajas el número, las que sobren se borran en la próxima copia | 100 |
 | Vigilar el .bib cada | Cada cuánto se miran los cambios de Zotero u otro programa | 10 s |

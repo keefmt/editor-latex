@@ -21,12 +21,13 @@ from test_proyectos import DOC, ed  # noqa: E402,F401
 
 
 # ------------------------------------------------------------ esquema y valores por defecto
-def test_los_valores_por_defecto_son_los_de_antes():
+def test_los_valores_por_defecto_son_los_de_antes(monkeypatch):
+    monkeypatch.delenv("EDITOR_TIMEOUT", raising=False)
     d = ajustes.por_defecto()
     assert d["tema"] == "sistema" and d["letra"] == 14 and d["ancho"] == "90"
     assert d["ajuste_linea"] is True and d["tabulador"] == 4 and d["sangria"] == 2 and d["corrector"] is True
     assert d["autoguardado"] is True and d["autoguardado_espera"] == 2.5
-    assert d["compilacion_max"] == build.TIMEOUT == 300 and d["sumatra"] == ""
+    assert d["compilacion_max"] == build._tiempo_maximo() == 300 and d["sumatra"] == ""
     assert d["historial_cada"] == historial.CADA and d["historial_copias"] == historial.RECIENTES
     assert d["bib_cada"] == 10
 
@@ -50,7 +51,7 @@ def test_sin_ajustes_guardados_todo_por_defecto():
 @pytest.mark.parametrize("clave,valor", [
     ("tema", "azul"), ("letra", 12), ("letra", 19), ("letra", 14.5), ("letra", True), ("letra", "catorce"),
     ("ancho", "70"), ("ajuste_linea", "sí"), ("tabulador", 0), ("autoguardado_espera", 0.5),
-    ("compilacion_max", 59), ("compilacion_max", 3601), ("sumatra", "SumatraPDF.exe"), ("sumatra", 3),
+    ("compilacion_max", 59), ("compilacion_max", 3601), ("sumatra", "SumatraPDF.exe"), ("sumatra", 3), ("sumatra", "\\\\equipo\\c\\Sumatra.exe"),
     ("bib_cada", None), ("no_existe", 1)])
 def test_valores_invalidos_se_rechazan_en_espanol(clave, valor):
     with pytest.raises(Fallo) as e:
@@ -96,8 +97,10 @@ def test_ajustes_ilegibles_dan_los_de_por_defecto(cfg):
 
 
 def test_valores_guardados_invalidos_se_ignoran_uno_a_uno():
-    v = ajustes.leer({"ajustes": {"letra": 99, "tema": "oscuro", "otra_cosa": 1, "sumatra": "C:\\no\\existe.exe"}})
+    v = ajustes.leer({"ajustes": {"letra": 99, "tema": "oscuro", "otra_cosa": 1, "sumatra": "relativa.exe"}})
     assert v == {**ajustes.por_defecto(), "tema": "oscuro"}
+    # una ruta que no existe ahora (unidad desconectada) no se pierde al leer
+    assert ajustes.leer({"ajustes": {"sumatra": "Z:\\no\\existe.exe"}})["sumatra"] == "Z:\\no\\existe.exe"
 
 
 def test_config_json_corrupto(ed, monkeypatch):   # noqa: F811
@@ -204,11 +207,12 @@ def test_documento_principal(ed, tmp_path):   # noqa: F811
 def test_tiempo_de_compilacion_y_copias_usan_los_ajustes(ed, monkeypatch):   # noqa: F811
     visto = {}
     monkeypatch.setattr(server, "run_proc", lambda cmd, timeout, env=None, **k: visto.update(t=timeout, env=env) or (0, "", ""))
-    server.py_tool("build.py", timeout=max(900, 3 * server.ajuste("compilacion_max")))
+    tope = lambda: 900 + 6 * max(0, server.ajuste("compilacion_max") - 300)   # noqa: E731
+    server.py_tool("build.py", timeout=tope())
     assert visto["t"] == 900 and visto["env"]["EDITOR_TIMEOUT"] == "300"   # por defecto, igual que antes
     ed("POST", "/api/ajustes", {"ajustes": {"compilacion_max": 600, "historial_cada": 60, "historial_copias": 10}})
-    server.py_tool("build.py", timeout=max(900, 3 * server.ajuste("compilacion_max")))
-    assert visto["t"] == 1800 and visto["env"]["EDITOR_TIMEOUT"] == "600"
+    server.py_tool("build.py", timeout=tope())
+    assert visto["t"] == 2700 and visto["env"]["EDITOR_TIMEOUT"] == "600"
     llamado = {}
     monkeypatch.setattr(server.historial, "copiar", lambda *a, **k: llamado.update(k))
     server.copia_automatica("a.tex", b"x")
@@ -279,3 +283,30 @@ def test_miktex_sin_initexmf_o_rechazado(monkeypatch):
     monkeypatch.setattr(diagnostico, "_ejecutar", lambda cmd: (1, "acceso denegado") if "--set-config-value" in cmd else (0, "2"))
     r = diagnostico.arreglar_autoinstalar()
     assert not r["ok"] and "acceso denegado" in r["mensaje"] and r["fila"]["estado"] == "aviso"
+
+
+def test_cambiar_principal_no_pisa_otro_proyecto_abierto_entretanto(tmp_path, monkeypatch):
+    a, b = tmp_path / "a", tmp_path / "b"
+    for d in (a, b):
+        d.mkdir()
+    monkeypatch.setattr(server, "ROOT", b)
+    monkeypatch.setattr(server, "PRINCIPAL", "main.tex")
+    monkeypatch.setattr(server, "ABIERTO", True)
+    with pytest.raises(server.ApiError) as e:
+        server.abrir_proyecto(a, "otro.tex", solo_si=server.ident(a))   # la pestaña de A llega tarde
+    assert e.value.code == 412 and server.ROOT == b
+
+
+def test_si_no_se_puede_guardar_config_el_principal_vuelve(ed, tmp_path, monkeypatch):   # noqa: F811
+    proy = tmp_path / "p"
+    proy.mkdir()
+    for n in ("articulo.tex", "otro.tex"):
+        (proy / n).write_text(DOC, encoding="utf-8")
+    code, r = ed("POST", "/api/proyecto_abrir", {"ruta": str(proy), "principal": "articulo.tex"})
+    pid = r["id"]
+
+    def falla(*a, **k):
+        raise OSError("disco lleno")
+    monkeypatch.setattr(server, "write_atomic", falla)
+    code, _ = ed("POST", "/api/ajustes", {"principal": "otro.tex"}, proyecto=pid)
+    assert code == 500 and server.PRINCIPAL == "articulo.tex"

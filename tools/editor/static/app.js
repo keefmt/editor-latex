@@ -2755,9 +2755,14 @@
 
   // --- Ajustes: el servidor los guarda (config.json, clave «ajustes») y los valida; aquí se aplican
   // Guarda unos pocos sin diálogo (botón de tema, letra y ancho de la paleta). Un fallo solo se avisa
-  async function guardarAjustes(cambios) {
-    const r = await api('POST', '/api/ajustes', { ajustes: cambios });
-    if (!r.ok) mensaje('No se pudo guardar el ajuste: ' + errTxt(r), true);
+  // En fila: con Ctrl+K repetido rápido, el último cambio es el que queda guardado
+  let colaAjustes = Promise.resolve();
+  function guardarAjustes(cambios) {
+    colaAjustes = colaAjustes.then(async () => {
+      const r = await api('POST', '/api/ajustes', { ajustes: cambios });
+      if (!r.ok) mensaje('No se pudo guardar el ajuste: ' + errTxt(r), true);
+    });
+    return colaAjustes;
   }
   function aplicarAjustes(v) {
     Object.assign(AJ, v);

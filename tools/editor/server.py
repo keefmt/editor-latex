@@ -1021,8 +1021,9 @@ def api_build(body):
             pass
         args = ["--json"] + (["--only", only] if only else []) + (["--fresh"] if body.get("limpiar") is True else [])
         args += ["--sin-imagenes"] if body.get("sin_imagenes") is True else []
-        # build.py corta cada paso a los compilacion_max s; el conjunto, al triple (900 s por defecto)
-        rc, out, err = py_tool("build.py", *args, timeout=max(900, 3 * ajuste("compilacion_max")),
+        # build.py corta cada paso a los compilacion_max s; el conjunto, a 900 s, o más si cada paso puede durar más
+        # de 300 s (hasta 4 pasadas de LaTeX, Biber y glosarios)
+        rc, out, err = py_tool("build.py", *args, timeout=900 + 6 * max(0, ajuste("compilacion_max") - 300),
                                al_arrancar=Compilacion.arrancada)
         if Compilacion.cancelada:
             return {"ok": False, "cancelado": True, "errores": [], "solo": only, "pdf": info_pdf()}
@@ -1130,9 +1131,12 @@ def api_inicio():
             "recientes": rec, "plantillas": proyectos.plantillas(cfg), "destino": str(proyectos.DESTINO)}
 
 
-def abrir_proyecto(carpeta, principal):
+def abrir_proyecto(carpeta, principal, solo_si=None):
+    """solo_si: id del proyecto que debe seguir abierto (si otra pestaña ha abierto otro entretanto, 412)."""
     global ROOT, PRINCIPAL, ABIERTO
     with _uso:
+        if solo_si is not None and not (ABIERTO and ident(ROOT) == solo_si):
+            raise ApiError(412, "Se ha abierto otro proyecto en otra pestaña. Recarga la página", otro_proyecto=True)
         if not (ABIERTO and ROOT == carpeta and PRINCIPAL == principal):
             if BUILD_LOCK.locked():
                 raise ApiError(409, ocupado("Hay una compilación en curso. Espera a que termine o cancélala."))
@@ -1823,14 +1827,25 @@ def api_ajustes_post(b, cliente=""):
                            if cand else "Documento principal: en la carpeta no hay ningún .tex con \\documentclass.")
         if principal == pr[1]:
             pr = None
-    with editar_config() as cfg:
-        if b.get("restablecer") is True:
-            ajustes.restablecer(cfg)
-        else:
-            ajustes.aplicar(cfg, cambios)   # Fallo -> 400 y no se escribe nada
-        if pr:
-            abrir_proyecto(pr[0], principal)   # ApiError (p. ej. compilando) -> tampoco se escribe nada
-            proyectos.apuntar(cfg, pr[0], principal)
+    cambiado = False
+    try:
+        with editar_config() as cfg:
+            if b.get("restablecer") is True:
+                ajustes.restablecer(cfg)
+            elif cambios or not pr:
+                ajustes.aplicar(cfg, cambios)   # Fallo -> 400 y no se escribe nada
+            if pr:
+                # ApiError (compilando, u otro proyecto abierto entretanto) -> tampoco se escribe nada
+                abrir_proyecto(pr[0], principal, solo_si=cliente)
+                cambiado = True
+                proyectos.apuntar(cfg, pr[0], principal)
+    except BaseException:
+        if cambiado:   # no se pudo guardar config.json: el proyecto vuelve al documento de antes
+            try:
+                abrir_proyecto(pr[0], pr[1], solo_si=cliente)
+            except ApiError:
+                pass
+        raise
     return _respuesta_ajustes(leer_config(), cliente)
 
 
