@@ -579,6 +579,26 @@ module.exports = [
     assert.deepEqual(await grupos(), ['capitulos:1', 'apendices:1', 'bib:1', 'glosario:1', 'estructura:1']);
     assert.match(await b.ev("document.querySelector('.item-fichero[data-path=\"capitulos/02_riego.tex\"] .cuentas').textContent"), /pal/);
   }, { ficheros: { ...MINITESIS, 'config/preambulo.tex': '\\usepackage{booktabs}\n' } }],
+  ['importar PNG: no con un .bib abierto ni de más de 20 MB, y el nombre automático sigue siéndolo al cambiar de archivo', async (b) => {
+    const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const pegar = (nombre, bytes) => b.ev(`(()=>{const dt=new DataTransfer();dt.items.add(new File([${bytes ? `new ArrayBuffer(${bytes})` : `Uint8Array.from(atob('${PNG}'),c=>c.charCodeAt(0))`}],${JSON.stringify(nombre)},{type:'image/png'}));
+      const ed=window.__editor.cm;ed.focus();const ev=new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true});ed.getInputField().dispatchEvent(ev);return 1})()`);
+    const hayDialogo = () => b.ev("!document.getElementById('modal-fondo').hidden");
+    await b.fichero('bib/tesis.bib');
+    await pegar('image.png'); await dormir(400);
+    assert.equal(await hayDialogo(), false, 'con un .bib abierto no se importa');
+    assert.match(await b.txt('mensaje'), /\.tex/);
+    await b.fichero(C1);
+    await pegar('grande.png', 21 * 1024 * 1024); await dormir(400);
+    assert.equal(await hayDialogo(), false, 'más de 20 MB no abre el diálogo');
+    assert.match(await b.txt('mensaje'), /20 MB/);
+    await pegar('image.png');
+    await b.espera("!document.getElementById('modal-fondo').hidden", 'el diálogo');
+    assert.match(await b.ev("document.getElementById('png-nombre').value"), /^imagen_\d{8}_\d{6}$/);
+    await b.ev(`(()=>{const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(atob('${PNG}'),c=>c.charCodeAt(0))],'Mapa Costa.png',{type:'image/png'}));
+      const i=document.getElementById('png-archivo');i.files=dt.files;i.dispatchEvent(new Event('change'));return 1})()`);
+    assert.equal(await b.ev("document.getElementById('png-nombre').value"), 'mapa_costa', 'el nombre automático se cambia al elegir otro archivo');
+  }],
   ['Buscar enseña la palabra aunque esté al final de un párrafo largo', async (b) => {
     for (const [q, re] of [['calabaza', false], ['calaba.a', true]]) {
       await b.ev(`document.getElementById('ltab-buscar').click();document.getElementById('buscar-q').value='${q}';document.getElementById('buscar-re').checked=${re};document.getElementById('form-buscar').requestSubmit();1`);

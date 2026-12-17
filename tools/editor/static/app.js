@@ -3064,7 +3064,7 @@
       const t = new Date(), n2 = (x) => String(x).padStart(2, '0');
       prev.file = inicial; prev.url = URL.createObjectURL(inicial);
       // las capturas del portapapeles se llaman todas «image.png»: se les da un nombre que no choque
-      prev.nombre = /^image\.png$/i.test(inicial.name) ? 'imagen_' + t.getFullYear() + n2(t.getMonth() + 1) + n2(t.getDate()) + '_' + n2(t.getHours()) + n2(t.getMinutes()) + n2(t.getSeconds())
+      prev.nombre = prev.auto = /^image\.png$/i.test(inicial.name) ? 'imagen_' + t.getFullYear() + n2(t.getMonth() + 1) + n2(t.getDate()) + '_' + n2(t.getHours()) + n2(t.getMinutes()) + n2(t.getSeconds())
         : sanearNombrePng(inicial.name);
     }
     let error = '';
@@ -3082,12 +3082,12 @@
           if (f.size > MAX_PNG) { errorDialogo('El PNG supera 20 MB (' + tamanoLegible(f.size) + ').'); return; }
           errorDialogo('');
           if (prev.url) URL.revokeObjectURL(prev.url);
-          const autoAnt = prev.file ? sanearNombrePng(prev.file.name) : '';
-          prev.file = f; prev.b64 = null;
+          const autoAnt = prev.auto ?? (prev.file ? sanearNombrePng(prev.file.name) : '');   // el que se puso solo, no el que se haya escrito
+          prev.file = f; prev.b64 = null; prev.auto = sanearNombrePng(f.name);
           prev.url = URL.createObjectURL(f);
           vista.src = prev.url; vista.hidden = false;
           info.textContent = 'Archivo: ' + f.name + ' (' + tamanoLegible(f.size) + ')';
-          if (!campoNombre.value.trim() || campoNombre.value === autoAnt) campoNombre.value = sanearNombrePng(f.name);
+          if (!campoNombre.value.trim() || campoNombre.value === autoAnt) campoNombre.value = prev.auto;
         });
         const cuerpo = el('div', null,
           el('datalist', { id: 'png-caps' }, ...capsConocidos().map((c) => el('option', { value: c }))),
@@ -3174,6 +3174,8 @@
     if (!f) return;
     e.preventDefault();
     if (f.type !== 'image/png' && !/\.png$/i.test(f.name)) { mensaje('Solo se pueden importar imágenes PNG.', true); return; }
+    if (f.size > MAX_PNG) { mensaje('El PNG supera 20 MB (' + tamanoLegible(f.size) + ').', true); return; }
+    if (!/\.tex$/i.test(state.path || '')) { mensaje('Abre un fichero .tex para insertar la imagen.', true); return; }
     dialogoPNG(f);
   }
   cm.on('paste', alLlegarImagen);
