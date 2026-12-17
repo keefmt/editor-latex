@@ -140,6 +140,7 @@ Con Ctrl+F y Ctrl+H se busca y se reemplaza en el fichero abierto. Ctrl+K abre u
 - **Compilar con el panel plegado.** Si ocultas el panel del PDF, el botón «Compilar» aparece en la cabecera.
 - **El último PDF no se pierde.** Si la compilación falla, se sigue mostrando el último completo, con su hora.
 - **Cancelar.** Detiene una compilación en marcha.
+- **Diagnóstico del entorno.** Ctrl+K y «diagnóstico»: comprueba Python, LuaLaTeX, Biber, MiKTeX y Git, y explica cómo arreglar lo que falte. Solo lee, no instala nada. [Detalles](docs/USO.md#diagnóstico-del-entorno).
 
 El menú «Más acciones» reúne el resto:
 

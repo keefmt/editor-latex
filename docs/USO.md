@@ -155,6 +155,23 @@ Reglas de seguridad:
 - Si la versión nueva cambia `instalar.ps1`, `instalar.cmd` o `abrir.cmd`, te avisa de que ejecutes `instalar.cmd` otra vez. Nunca lo ejecuta por su cuenta.
 - Nunca hace `git push`.
 
+## Diagnóstico del entorno
+
+Si no compila, el botón Actualizar falla o algo no funciona tras instalar, abre **Diagnóstico del entorno**: Ctrl+K y escribe «diagnóstico», el botón del mismo nombre en la pantalla de proyectos, o el botón de la ventana de atajos (F1). Funciona también sin ningún proyecto abierto.
+
+Comprueba, sin instalar ni cambiar nada:
+
+- **Python**: la versión (hace falta la 3.9 o posterior).
+- **LuaLaTeX** y **Biber**: que están en el `PATH` y qué versión son. Sin ellos no se puede compilar ni generar la bibliografía.
+- **makeglossaries-lite**: sin él, la lista de siglas y el glosario no se generan (aviso).
+- **MiKTeX**: que está instalado y si descarga solo los paquetes que faltan. Si no lo hace, MiKTeX pregunta y la compilación se queda parada.
+- **Git**: sin él no funcionan Actualizar ni Guardar versión (aviso).
+- Con un proyecto abierto: si se puede escribir en su carpeta `build`, si la última compilación falló por no encontrar el formato de LuaLaTeX, y si el documento pide pdfLaTeX o XeLaTeX (línea `% !TEX program = …`), que ese motor está instalado.
+
+Cada fila lleva un icono y la palabra Correcto, Aviso o Error, y, si algo falla, **Cómo arreglarlo** con el paso concreto o la orden exacta. **Copiar informe** deja en el portapapeles el resultado en texto, para enseñárselo a quien te ayude. El informe no incluye variables de entorno ni contraseñas.
+
+Si una compilación falla porque no se encuentra un programa, el mensaje de error te remite a este diagnóstico.
+
 ## Zotero (Better BibTeX)
 
 Si gestionas las referencias con Zotero, puedes dejar que escriba por sí solo el `.bib` del proyecto y que la aplicación lo note sin que guardes nada.

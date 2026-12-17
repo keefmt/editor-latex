@@ -43,6 +43,7 @@ import actualizar  # noqa: E402
 import capitulos  # noqa: E402
 import chat  # noqa: E402
 import copia_seguridad  # noqa: E402
+import diagnostico  # noqa: E402
 import historial  # noqa: E402
 import importar_zip  # noqa: E402
 import motor  # noqa: E402
@@ -1744,6 +1745,12 @@ def api_actualizar_estado():
         raise ApiError(502, str(e))
 
 
+def api_diagnostico(cliente=""):
+    """Diagnóstico del entorno. Funciona sin proyecto; si el que dice el navegador es el abierto, mira también el."""
+    abierto = ABIERTO and cliente == ident(ROOT)
+    return {"comprobaciones": diagnostico.diagnosticar(ROOT if abierto else None, PRINCIPAL)}
+
+
 def api_actualizar_aplicar():
     try:
         return actualizar.aplicar(APP)
@@ -1808,7 +1815,7 @@ def api_git_commit(b):
 # ------------------------------------------------------------ HTTP
 SIN_PROYECTO = {"/api/inicio", "/api/config", "/api/proyecto_abrir", "/api/proyecto_nuevo", "/api/proyecto_olvidar",
                 "/api/plantilla", "/api/elegir_carpeta", "/api/elegir_zip", "/api/zip_abrir",
-                "/api/actualizar_estado", "/api/actualizar_aplicar"}   # funcionan sin proyecto abierto
+                "/api/actualizar_estado", "/api/actualizar_aplicar", "/api/diagnostico"}   # funcionan sin proyecto abierto
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1956,6 +1963,7 @@ class Handler(BaseHTTPRequestHandler):
         if m == "GET":
             return {"/api/inicio": api_inicio,
                     "/api/actualizar_estado": api_actualizar_estado,
+                    "/api/diagnostico": lambda: api_diagnostico(self.headers.get("X-Proyecto", "")),
                     "/api/config": lambda: {"python_figuras": leer_config().get("python_figuras")}}.get(p, lambda: None)()
         b = self.cuerpo
         return {

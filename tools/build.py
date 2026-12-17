@@ -51,7 +51,8 @@ def run(cmd, label, cwd=ROOT):
             cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
             env=ENV, text=True, encoding="utf-8", errors="replace")
     except FileNotFoundError:
-        return -1, f"No se encuentra el ejecutable: {cmd[0]}"
+        return -1, (f"No se encuentra el ejecutable: {cmd[0]}. En el editor, abre «Diagnóstico del entorno» "
+                    "(Ctrl+K y escribe «diagnóstico») para ver cómo arreglarlo.")
     t = Trabajo(p)
     try:
         out, _ = p.communicate(timeout=TIMEOUT)

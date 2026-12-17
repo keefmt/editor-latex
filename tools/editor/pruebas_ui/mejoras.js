@@ -638,4 +638,42 @@ module.exports = [
     assert.match(await b.texto(), /% mío/);
     assert.ok(!(await b.texto()).includes('vega2024'), 'el texto del editor sigue siendo el suyo');
   }],
+  ['Diagnóstico del entorno: se abre desde la paleta, la ayuda de atajos y la pantalla de proyectos; lista, copia el informe y se lee en los dos temas', async (b) => {
+    await b.ev("Object.defineProperty(navigator,'clipboard',{value:{writeText:async(t)=>{window.__copiado=t}},configurable:true});1");
+    await paleta(b, 'diagnostico');
+    await titulo(b, 'Diagnóstico del entorno');
+    await b.espera("document.querySelectorAll('.diag-fila').length>=5", 'las comprobaciones');
+    const ids = await b.ev("[...document.querySelectorAll('.diag-nombre strong')].map(x=>x.textContent)");
+    assert.ok(ids.includes('Python') && ids.includes('LuaLaTeX') && ids.includes('Git'), ids.join());
+    assert.ok(await b.ev("[...document.querySelectorAll('.diag-estado')].every(x=>['Correcto','Aviso','Error'].includes(x.textContent))"), 'cada fila dice su estado con texto, no solo con color');
+    assert.ok(await b.ev("!!document.querySelector('.diag-fila.ok, .diag-fila.aviso, .diag-fila.error')"));
+    assert.ok(await b.ev("[...document.querySelectorAll('#modal-botones button')].some(x=>x.textContent==='Copiar informe')"));
+    // con un proyecto abierto también se mira la carpeta de compilación
+    assert.ok(ids.includes('Escritura en la carpeta de compilación'), ids.join());
+    await b.boton('Copiar informe');
+    await b.espera("window.__copiado&&window.__copiado.startsWith('Diagnóstico del entorno')", 'copiar el informe');
+    assert.match(await b.ev('window.__copiado'), /\[(CORRECTO|AVISO|ERROR)\] Python: Python 3\./);
+    assert.ok(!(await b.ev("document.getElementById('modal-fondo').hidden")), 'copiar no cierra el diálogo');
+    // contraste en los dos temas, con una fila de cada estado
+    const luz = (c) => { const [r, g, bl] = c.match(/[\d.]+/g).slice(0, 3).map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * bl; };
+    const ratio = (a, c) => { const [x, y] = [luz(a), luz(c)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    await b.ev(`(()=>{const l=document.querySelector('.diag');for(const e of ['ok','aviso','error'])l.insertAdjacentHTML('beforeend','<div class="diag-fila '+e+' prueba"><span class="diag-ic"></span><div class="diag-txt"><div class="diag-nombre"><strong>x</strong><span class="diag-estado">E</span></div><div class="diag-detalle">d</div><div class="diag-arreglo">a <code>c</code></div></div></div>');return 1})()`);
+    for (const tema of ['claro', 'oscuro']) {
+      await b.ev(`document.documentElement.setAttribute('data-tema','${tema}');1`);
+      const m = JSON.parse(await b.ev(`JSON.stringify([...document.querySelectorAll('.diag-fila.prueba')].flatMap(f=>{const fondo=getComputedStyle(f).backgroundColor;return ['.diag-detalle','.diag-estado','.diag-arreglo','.diag-arreglo code'].map(q=>{const n=f.querySelector(q),c=getComputedStyle(n);return [f.className+' '+q,c.color,q.includes('code')?c.backgroundColor:fondo]})}))`));
+      for (const [que, fg, bg] of m) assert.ok(ratio(fg, bg) >= 4.5, `${tema}: ${que} ${fg} sobre ${bg} = ${ratio(fg, bg).toFixed(2)}`);
+    }
+    await b.boton('Cerrar');
+    // desde la ayuda de atajos
+    await b.tecla('F1'); await titulo(b, 'Atajos de teclado');
+    await b.boton('Diagnóstico del entorno');
+    await titulo(b, 'Diagnóstico del entorno');
+    await b.boton('Cerrar');
+    // y desde la pantalla de proyectos, que no necesita un proyecto abierto
+    await b.ev("document.getElementById('btn-proyectos').click();1");
+    await b.espera("!document.getElementById('inicio').hidden", 'la pantalla de proyectos');
+    await b.clic('#btn-diagnostico-ini');
+    await titulo(b, 'Diagnóstico del entorno');
+    await b.espera("document.querySelectorAll('.diag-fila').length>=5", 'las comprobaciones');
+  }],
 ];

@@ -548,6 +548,27 @@ li.CodeMirror-hint-active .ac-desc, li.CodeMirror-hint-active .ac-cursor, li.Cod
 .png-previa { max-width: 100%; max-height: 220px; display: block; margin: var(--s2) 0; border: 1px solid var(--borde-suave); background: var(--superficie-2); }
 .campo select { width: 100%; }
 
+/* ===== Diagnóstico del entorno ===== */
+#modal:has(.diag) { width: min(760px, 94vw); }
+.diag { max-height: calc(90vh - 220px); overflow: auto; padding-right: var(--s1); }
+.diag-resumen { margin: 0 0 var(--s2); font-weight: 600; }
+.diag-fila { display: flex; gap: var(--s3); align-items: flex-start; padding: var(--s2) var(--s3); margin: var(--s2) 0; border: 1px solid var(--borde-suave); border-left-width: 4px; border-radius: var(--r1); background: var(--superficie-2); color: var(--texto); }
+.diag-fila.ok { border-left-color: var(--ok); }
+.diag-fila.aviso { border-color: var(--aviso-borde); background: var(--aviso-bg); }
+.diag-fila.error { border-color: var(--error-borde); background: var(--error-bg); }
+.diag-ic { flex: none; margin-top: 1px; }
+.diag-fila.ok .diag-ic { color: var(--ok); }
+.diag-fila.aviso .diag-ic { color: var(--aviso); }
+.diag-fila.error .diag-ic { color: var(--error); }
+.diag-txt { min-width: 0; flex: 1; }
+.diag-nombre { display: flex; gap: var(--s2); align-items: baseline; flex-wrap: wrap; }
+.diag-estado { font-size: var(--fs-1); color: var(--texto-2); }
+.diag-fila.aviso .diag-estado { color: var(--aviso); }
+.diag-fila.error .diag-estado { color: var(--error); }
+.diag-detalle, .diag-arreglo { overflow-wrap: anywhere; }
+.diag-arreglo { margin-top: var(--s1); }
+.diag-arreglo code { font: var(--fs-1)/1.5 var(--font-mono); padding: 1px var(--s1); background: var(--superficie); border: 1px solid var(--borde); border-radius: var(--r1); user-select: all; }
+
 /* ===== Ayuda de atajos (F1) ===== */
 #modal:has(.atajos) { width: min(860px, 94vw); }
 .atajos { max-height: calc(90vh - 190px); overflow: auto; padding-right: var(--s1); }

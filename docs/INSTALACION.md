@@ -159,6 +159,8 @@ Después vuelve a arrancarla. Si ya tenías la página abierta, recárgala con C
 
 Antes de nada, abre `instalar.log` (junto a `instalar.cmd`): dice en qué paso falló. Si pides ayuda, envíalo.
 
+Si algo falla tras instalar, abre **Diagnóstico del entorno** en la aplicación (Ctrl+K y escribe «diagnóstico»): dice qué programa falta y cómo arreglarlo. Con **Copiar informe** puedes enviarlo a quien te ayude.
+
 ### Al descargar y arrancar el instalador
 
 | Síntoma | Causa y solución |
@@ -211,7 +213,7 @@ Antes de nada, abre `instalar.log` (junto a `instalar.cmd`): dice en qué paso f
 
 | Síntoma | Causa y solución |
 |---|---|
-| «No se encuentra el ejecutable: lualatex» | MiKTeX no está instalado o no está en el `PATH`. Cierra PowerShell, ábrelo de nuevo y prueba `lualatex --version` |
+| «No se encuentra el ejecutable: lualatex» | MiKTeX no está instalado o no está en el `PATH`. Cierra PowerShell, ábrelo de nuevo y prueba `lualatex --version`. El **Diagnóstico del entorno** lo confirma |
 | «No se pudo abrir el puerto 8765» | La aplicación ya está abierta en otra ventana, o el puerto está ocupado. Usa `--port 8770` |
 | «token no válido» | La página es de un arranque anterior. Usa la dirección que aparece en PowerShell, que cambia cada vez |
 | La primera compilación no termina | MiKTeX está descargando paquetes o esperando una respuesta. Revisa el paso 2 |

@@ -1907,6 +1907,57 @@
   $('btn-actualizar').addEventListener('click', actualizarApp);
   $('btn-actualizar-ini').addEventListener('click', actualizarApp);
 
+  /* Diagnóstico del entorno: qué programas hay y cuáles faltan, con el arreglo de cada uno. Solo lee; no instala nada */
+  const DIAG_ETQ = { ok: 'Correcto', aviso: 'Aviso', error: 'Error' };
+  const DIAG_ICONO = { ok: 'i-check', aviso: 'i-alerta', error: 'i-cerrar' };
+  // «`orden`» en el texto del arreglo se pinta como código
+  const conCodigo = (t) => String(t).split('`').map((x, i) => (i % 2 ? el('code', { text: x }) : x));
+  function informeDiagnostico(cs) {
+    const lineas = ['Diagnóstico del entorno · Editor LaTeX', new Date().toLocaleString('es-ES') + (PROYECTO ? ' · con proyecto abierto' : ' · sin proyecto abierto'), ''];
+    for (const c of cs) {
+      lineas.push('[' + DIAG_ETQ[c.estado].toUpperCase() + '] ' + c.nombre + ': ' + c.detalle);
+      if (c.arreglo) lineas.push('    Cómo arreglarlo: ' + c.arreglo);
+    }
+    return lineas.join('\n');
+  }
+  async function diagnosticoEntorno() {
+    const lista = el('div', { class: 'diag', role: 'list', 'aria-label': 'Comprobaciones del entorno' }, el('p', { class: 'ayuda', text: 'Comprobando…' }));
+    const nota = el('p', { class: 'ayuda', role: 'status' });
+    let informe = '';
+    const p = dialogo('Diagnóstico del entorno', el('div', null, lista, nota), [
+      {
+        texto: 'Copiar informe', valor: 'copiar',
+        alPulsar: async () => {
+          if (!informe) nota.textContent = 'Todavía se está comprobando.';
+          else nota.textContent = (await copiarTexto(informe)) ? 'Informe copiado al portapapeles.' : 'No se pudo copiar al portapapeles.';
+          return false;
+        },
+      },
+      { texto: 'Cerrar', valor: null, cls: 'primario' },
+    ]);
+    const r = await api('GET', '/api/diagnostico', undefined, 60000);
+    lista.textContent = '';
+    if (!r.ok) lista.append(el('div', { class: 'caja-aviso', text: 'No se pudo hacer el diagnóstico: ' + errTxt(r) }));
+    else {
+      const cs = r.data.comprobaciones || [];
+      informe = informeDiagnostico(cs);
+      const malos = cs.filter((c) => c.estado === 'error').length, avisos = cs.filter((c) => c.estado === 'aviso').length;
+      lista.append(el('p', { class: 'diag-resumen', text: malos || avisos
+        ? (malos ? malos + (malos === 1 ? ' error' : ' errores') : '') + (malos && avisos ? ' y ' : '') + (avisos ? avisos + (avisos === 1 ? ' aviso' : ' avisos') : '') + '.'
+        : 'Todo en orden.' }));
+      for (const c of cs) {
+        lista.append(el('div', { class: 'diag-fila ' + c.estado, role: 'listitem' },
+          el('span', { class: 'diag-ic', title: DIAG_ETQ[c.estado] }, icono(DIAG_ICONO[c.estado])),
+          el('div', { class: 'diag-txt' },
+            el('div', { class: 'diag-nombre' }, el('strong', { text: c.nombre }), el('span', { class: 'diag-estado', text: DIAG_ETQ[c.estado] })),
+            el('div', { class: 'diag-detalle', text: c.detalle }),
+            c.arreglo && el('div', { class: 'diag-arreglo' }, el('b', { text: 'Cómo arreglarlo: ' }), conCodigo(c.arreglo)))));
+      }
+    }
+    await p;
+  }
+  $('btn-diagnostico-ini').addEventListener('click', diagnosticoEntorno);
+
   /* ===================== 12b. Interfaz: tema, paneles, separadores, barra de estado ===================== */
   // Tema claro/oscuro: el atributo ya lo puso el script inline de <head>
   function iniciarTema() {
@@ -2697,7 +2748,7 @@
       [...grupos].filter(([, l]) => l.length).map(([g, l]) => el('section', { class: 'atajos-grupo' },
         el('h4', { text: g }),
         el('dl', null, l.flatMap((a) => [el('dt', null, teclasKbd(a.tipo)), el('dd', { text: a.etq })]))))));
-    const p = dialogo('Atajos de teclado', cuerpo, [{ texto: 'Cerrar', valor: null }]);
+    const p = dialogo('Atajos de teclado', cuerpo, [{ texto: 'Diagnóstico del entorno', valor: 'diagnostico' }, { texto: 'Cerrar', valor: null }]);
     // si la lista no cabe se desplaza, y entonces el teclado debe poder llegar a ella
     const ajustar = () => {
       const desborda = cuerpo.scrollHeight > cuerpo.clientHeight + 1;
@@ -2706,8 +2757,9 @@
     };
     ajustar();
     window.addEventListener('resize', ajustar);
-    await p;
+    const v = await p;
     window.removeEventListener('resize', ajustar);
+    if (v === 'diagnostico') diagnosticoEntorno();
   }
 
   // --- Paleta de comandos (Ctrl/Cmd+K)
@@ -2763,6 +2815,7 @@
       { etq: 'Ir al error siguiente', tipo: 'F8', grupo: 'Compilar y PDF', ic: 'i-alerta', run: () => irAProblema(1) },
       { etq: 'Abrir la tabla, la etiqueta o la cita bajo el cursor', tipo: 'F12', grupo: 'Escribir', ic: 'i-fichero', run: () => irADestino(destinoEn(cm.getCursor())), ok: () => !!state.path },
       { etq: 'Atajos de teclado', tipo: 'F1', grupo: 'Ventana', ic: 'i-lista', run: abrirAtajos },
+      { etq: 'Diagnóstico del entorno', tipo: 'Acción', alias: 'diagnostico entorno programas instalacion miktex', ic: 'i-check', run: diagnosticoEntorno },
       { etq: 'Cambiar de proyecto o crear uno nuevo', tipo: 'Acción', ic: 'i-carpeta', run: clic('btn-proyectos') },
       { etq: 'Abrir un proyecto desde un ZIP…', tipo: 'Acción', alias: 'importar overleaf', ic: 'i-zip', run: abrirZip },
       { etq: 'Esquema del documento', tipo: 'Navegar', ic: 'i-esquema', run: verLTab('esquema') },
