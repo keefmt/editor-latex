@@ -109,3 +109,24 @@ def test_api_completions_lista_graficos_y_ficheros_tex_sin_salir_del_proyecto(tm
 def test_api_completions_ficheros_en_proyecto_vacio(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "ROOT", tmp_path)
     assert server.api_completions()["ficheros"] == {"graficos": [], "tex": []}
+
+
+def test_ficheros_referenciables_ignora_build_en_cualquier_caja_y_los_enlaces(tmp_path, monkeypatch):
+    import subprocess
+    (tmp_path / "Build").mkdir()
+    (tmp_path / "Tools").mkdir()
+    (tmp_path / "figuras" / "cap01").mkdir(parents=True)
+    for f in ("Build/x.pdf", "Tools/y.pdf", "figuras/cap01/mapa.pdf"):
+        (tmp_path / f).write_bytes(b"x")
+    r = subprocess.run(["cmd", "/c", "mklink", "/J", str(tmp_path / "figuras" / "enlace"), str(tmp_path / "figuras" / "cap01")],
+                       capture_output=True)
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    assert server.ficheros_referenciables()["graficos"] == ["figuras/cap01/mapa"], r.returncode
+
+
+def test_ficheros_referenciables_tiene_un_limite(tmp_path, monkeypatch):
+    for i in range(30):
+        (tmp_path / f"f{i}.tex").write_text("a", encoding="utf-8")
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    monkeypatch.setattr(server, "MAX_FICHEROS_REF", 10)
+    assert len(server.ficheros_referenciables()["tex"]) == 10

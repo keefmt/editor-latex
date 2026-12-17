@@ -562,30 +562,34 @@ def describir_etiquetas(texto):
     return res
 
 
+MAX_FICHEROS_REF = 5000   # tope de ficheros que se ofrecen al completar rutas
 EXT_GRAFICO = {".pdf", ".png", ".jpg", ".jpeg"}
 
 
 def ficheros_referenciables():
     """Rutas (desde la raiz, sin extension) para completar \\includegraphics{ y \\input{.
     Solo salen ficheros reales dentro del proyecto: sin build/, tools/, carpetas ocultas ni enlaces que salgan."""
-    raiz = ROOT.resolve()
-    graficos, tex = set(), set()
-    for f in ROOT.rglob("*"):
-        try:
-            partes = f.relative_to(ROOT).parts
-            ext = f.suffix.lower()
-            if (partes[0] in EXCL_TEX or any(x.startswith(".") for x in partes)
-                    or ext not in EXT_GRAFICO | {".tex"} or not f.is_file()):
+    excl = {x.lower() for x in EXCL_TEX}
+    graficos, tex, n = set(), set(), 0
+    for base, dirs, nombres in os.walk(ROOT):
+        enlace = lambda d: os.path.islink(os.path.join(base, d)) or os.path.isjunction(os.path.join(base, d))
+        # se poda antes de entrar: ni build/ ni tools/ (da igual la caja), ni carpetas ocultas, ni enlaces
+        dirs[:] = [d for d in dirs if not d.startswith(".") and not (base == str(ROOT) and d.lower() in excl) and not enlace(d)]
+        for nombre in nombres:
+            ext = os.path.splitext(nombre)[1].lower()
+            if nombre.startswith(".") or ext not in EXT_GRAFICO | {".tex"} or os.path.islink(os.path.join(base, nombre)):
                 continue
-            f.resolve().relative_to(raiz)
-        except (OSError, ValueError):
-            continue
-        rel = "/".join(partes)[:-len(ext)]
-        if ext == ".tex":
-            if rel != PRINCIPAL[:-4]:
-                tex.add(rel)
-        else:
-            graficos.add(rel)
+            n += 1
+            if n > MAX_FICHEROS_REF:
+                break
+            rel = Path(base, nombre).relative_to(ROOT).as_posix()[:-len(ext)]
+            if ext == ".tex":
+                if rel != PRINCIPAL[:-4]:
+                    tex.add(rel)
+            else:
+                graficos.add(rel)
+        if n > MAX_FICHEROS_REF:
+            break
     return {"graficos": sorted(graficos, key=str.lower), "tex": sorted(tex, key=str.lower)}
 
 
