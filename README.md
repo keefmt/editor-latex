@@ -171,6 +171,7 @@ El botón **Descargar LaTeX**, en la cabecera, descarga el proyecto completo en 
 - **Guardar versión** crea un commit local de Git con los ficheros que marques. La aplicación nunca hace `git push`.
 - **Historial** reúne las dos, marca los cambios palabra a palabra y permite restaurar un fichero. Restaurar se deshace con Ctrl+Z.
 - **Copia de seguridad** guarda todo el proyecto, con fecha y hora, en la carpeta que elijas, mejor en otro disco. [Cómo se restaura](docs/USO.md#copia-de-seguridad).
+- **Actualizar** busca en GitHub una versión nueva de la aplicación y, si aceptas, la instala. Solo funciona con `git clone`; no pisa cambios tuyos y no hace `git push`. [Cómo funciona](docs/USO.md#actualizar-la-aplicación).
 - **Avisos.** Si el fichero cambia en el disco o no se puede guardar, la aplicación avisa y conserva tu texto.
 
 ### Tablas y figuras

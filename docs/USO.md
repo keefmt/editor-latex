@@ -136,6 +136,25 @@ Si no hay nada más que copiar, el segundo no se crea. No se copian la carpeta `
 - Durante la copia no se puede escribir ni compilar.
 - Si la carpeta no está disponible, por ejemplo porque has quitado la memoria USB, la aplicación lo dice y permite elegir otra.
 
+## Actualizar la aplicación
+
+El botón **Actualizar** de la cabecera busca en GitHub si hay una versión nueva de la aplicación (no de tu proyecto) y te enseña qué cambia. Si aceptas, la instala. Tus proyectos y tu configuración no se tocan.
+
+Estados del botón:
+
+- **Buscando…**: consulta GitHub; puede tardar unos segundos.
+- **Al día**: no hay nada que instalar.
+- **Hay versión nueva**: aparece la lista de novedades y el botón para instalarla.
+- **Reinicia para usarla**: ya está instalada. Cierra la ventana de `abrir.cmd` con Ctrl+C, vuelve a abrirlo y recarga la página (Ctrl+F5). La aplicación no se reinicia sola.
+- Un mensaje de error en castellano si algo falla: sin conexión, GitHub no acepta tus credenciales, Git no está instalado.
+
+Reglas de seguridad:
+
+- Solo funciona si instalaste con `git clone`. Si usaste el ZIP, el botón lo explica: el repositorio es privado y no se puede consultar sin iniciar sesión, así que hay que descargar el ZIP nuevo y copiarlo sobre la carpeta, o pasar a `git clone`.
+- Solo avanza en línea recta (`--ff-only`). Si tienes ficheros de la aplicación modificados, o cambios guardados que no están en GitHub, no actualiza y te lo dice.
+- Si la versión nueva cambia `instalar.ps1`, `instalar.cmd` o `abrir.cmd`, te avisa de que ejecutes `instalar.cmd` otra vez. Nunca lo ejecuta por su cuenta.
+- Nunca hace `git push`.
+
 ## Tablas y figuras
 
 En el menú **Insertar**:

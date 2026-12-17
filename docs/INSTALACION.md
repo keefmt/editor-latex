@@ -149,6 +149,8 @@ Cierra la aplicación y ejecuta, en la carpeta `editor-latex`:
 git pull
 ```
 
+También puedes usar el botón **Actualizar** de la cabecera de la aplicación: hace lo mismo (`git fetch` y avance sin conflictos) y te dice qué cambia. Detalles en [USO.md](USO.md#actualizar-la-aplicación). Si la versión nueva modifica `instalar.ps1` o `instalar.cmd`, vuelve a ejecutar `instalar.cmd`.
+
 Si la descargaste en ZIP, no sirve `git pull`: descarga el ZIP nuevo y copia su contenido sobre la carpeta.
 
 Después vuelve a arrancarla. Si ya tenías la página abierta, recárgala con Ctrl+F5. Tus proyectos y tu configuración no cambian.
