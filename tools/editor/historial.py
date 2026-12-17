@@ -24,11 +24,12 @@ def segundos(copia):
     return time.mktime(time.strptime(copia.name[:15], "%Y%m%d-%H%M%S"))
 
 
-def copiar(base, rel, data, forzar=False, ahora=None):
-    """Guarda data si ha pasado un rato desde la ultima copia (o forzar) y no es igual. -> si copio."""
+def copiar(base, rel, data, forzar=False, ahora=None, cada=CADA, recientes=RECIENTES):
+    """Guarda data si han pasado cada s desde la ultima copia (o forzar) y no es igual. -> si copio.
+    Conserva siempre las ultimas recientes copias; de las anteriores, la ultima de cada dia."""
     ahora = time.time() if ahora is None else ahora
     prev = copias(base, rel)
-    if prev and (prev[-1].read_bytes() == data or not forzar and 0 <= ahora - segundos(prev[-1]) < CADA):
+    if prev and (prev[-1].read_bytes() == data or not forzar and 0 <= ahora - segundos(prev[-1]) < cada):
         return False
     d = carpeta(base, rel)
     d.mkdir(parents=True, exist_ok=True)
@@ -36,7 +37,7 @@ def copiar(base, rel, data, forzar=False, ahora=None):
     tmp = d / (nueva.name + ".tmp")
     tmp.write_bytes(data)
     tmp.replace(nueva)
-    viejas = [*prev, nueva][:-RECIENTES]
+    viejas = [*prev, nueva][:-recientes]
     for a, b in zip(viejas, viejas[1:]):
         if a.name[:8] == b.name[:8]:
             a.unlink(missing_ok=True)

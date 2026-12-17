@@ -40,6 +40,7 @@ if str(TOOLS) not in sys.path:
 from build import copiar, pdf_completo  # noqa: E402
 from trabajo_win import Trabajo  # noqa: E402
 import actualizar  # noqa: E402
+import ajustes  # noqa: E402
 import capitulos  # noqa: E402
 import chat  # noqa: E402
 import copia_seguridad  # noqa: E402
@@ -138,7 +139,9 @@ def run_proc(cmd, timeout, cwd=None, env=None, input=None, vincular=False, al_ar
 
 def py_tool(script, *args, timeout=60, al_arrancar=None):
     return run_proc([sys.executable, str(TOOLS / script), *map(str, args)], timeout,
-                    env=dict(ENV, EDITOR_PROYECTO=str(ROOT), EDITOR_PRINCIPAL=PRINCIPAL), vincular=True, al_arrancar=al_arrancar)
+                    env=dict(ENV, EDITOR_PROYECTO=str(ROOT), EDITOR_PRINCIPAL=PRINCIPAL,
+                             EDITOR_TIMEOUT=str(ajuste("compilacion_max"))),
+                    vincular=True, al_arrancar=al_arrancar)
 
 
 # ------------------------------------------------------------ ficheros
@@ -260,7 +263,8 @@ def copias_proyecto():
 def copia_automatica(rel, raw, forzar=False):
     """-> si hay copia. Un fallo aqui nunca debe impedir guardar."""
     try:
-        historial.copiar(copias_proyecto(), rel, raw, forzar)
+        historial.copiar(copias_proyecto(), rel, raw, forzar,
+                         cada=ajuste("historial_cada"), recientes=ajuste("historial_copias"))
         return True
     except (OSError, ValueError):
         return False
@@ -1017,7 +1021,9 @@ def api_build(body):
             pass
         args = ["--json"] + (["--only", only] if only else []) + (["--fresh"] if body.get("limpiar") is True else [])
         args += ["--sin-imagenes"] if body.get("sin_imagenes") is True else []
-        rc, out, err = py_tool("build.py", *args, timeout=900, al_arrancar=Compilacion.arrancada)
+        # build.py corta cada paso a los compilacion_max s; el conjunto, al triple (900 s por defecto)
+        rc, out, err = py_tool("build.py", *args, timeout=max(900, 3 * ajuste("compilacion_max")),
+                               al_arrancar=Compilacion.arrancada)
         if Compilacion.cancelada:
             return {"ok": False, "cancelado": True, "errores": [], "solo": only, "pdf": info_pdf()}
         try:
@@ -1072,6 +1078,11 @@ def leer_config():
 
 
 CONFIG_LOCK = threading.Lock()
+
+
+def ajuste(clave):
+    """Valor actual de un ajuste (el de por defecto si no hay ninguno guardado o el guardado no vale)."""
+    return ajustes.leer(leer_config())[clave]
 
 
 @contextmanager
@@ -1454,11 +1465,11 @@ def api_sumatra():
     if not pdf.is_file():
         raise ApiError(404, "no hay PDF compilado")
     try:
-        subprocess.Popen([SUMATRA, "-reuse-instance", str(pdf)], stdin=subprocess.DEVNULL,
+        subprocess.Popen([ajuste("sumatra") or SUMATRA, "-reuse-instance", str(pdf)], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          creationflags=DETACHED | NEW_GROUP, close_fds=True)
-    except FileNotFoundError:
-        raise ApiError(404, "no está instalado. El PDF se ve igual en el panel de la derecha")
+    except (FileNotFoundError, OSError):
+        raise ApiError(404, "no está instalado (revisa su ruta en Ajustes). El PDF se ve igual en el panel de la derecha")
     return {"ok": True}
 
 
@@ -1767,6 +1778,69 @@ def api_diagnostico(cliente=""):
     return {"comprobaciones": diagnostico.diagnosticar_en_cache(raiz if abierto else None, principal)}
 
 
+def _proyecto_de(cliente):
+    """-> (raiz, principal) del proyecto abierto si es el de esta pestaña, o None."""
+    with _uso:
+        raiz, principal, abierto = ROOT, PRINCIPAL, ABIERTO
+    return (raiz, principal) if abierto and cliente == ident(raiz) else None
+
+
+def _respuesta_ajustes(cfg, cliente):
+    pr = _proyecto_de(cliente)
+    proyecto = None
+    if pr:
+        try:
+            cand = proyectos.candidatos(pr[0])
+        except OSError:
+            cand = []
+        proyecto = {"nombre": pr[0].name, "principal": pr[1], "candidatos": cand or [pr[1]]}
+    return {"valores": ajustes.leer(cfg), "guardados": sorted(ajustes.guardados(cfg)),
+            "esquema": ajustes.ESQUEMA, "proyecto": proyecto}
+
+
+def api_ajustes_get(cliente=""):
+    return _respuesta_ajustes(leer_config(), cliente)
+
+
+def api_ajustes_post(b, cliente=""):
+    """{"ajustes": {...}} cambia esos; {"restablecer": true} vuelve a los de por defecto;
+    {"principal": "x.tex"} cambia el documento principal del proyecto abierto. Si algo no vale, no se guarda nada."""
+    cambios, principal = b.get("ajustes", {}), b.get("principal")
+    if b.get("restablecer") is True and cambios:
+        raise ApiError(400, "No se puede restablecer y cambiar ajustes a la vez.")
+    pr = None
+    if principal is not None:
+        pr = _proyecto_de(cliente)
+        if not pr:
+            raise ApiError(412, "El documento principal solo se puede cambiar con el proyecto abierto en esta pestaña. "
+                           "Recarga la página", otro_proyecto=True)
+        try:
+            cand = proyectos.candidatos(pr[0])
+        except OSError as e:
+            raise ApiError(400, f"No se puede leer la carpeta del proyecto: {e}")
+        if principal not in cand:
+            raise ApiError(400, "Documento principal: elige uno de estos: " + ", ".join(cand) + "."
+                           if cand else "Documento principal: en la carpeta no hay ningún .tex con \\documentclass.")
+        if principal == pr[1]:
+            pr = None
+    with editar_config() as cfg:
+        if b.get("restablecer") is True:
+            ajustes.restablecer(cfg)
+        else:
+            ajustes.aplicar(cfg, cambios)   # Fallo -> 400 y no se escribe nada
+        if pr:
+            abrir_proyecto(pr[0], principal)   # ApiError (p. ej. compilando) -> tampoco se escribe nada
+            proyectos.apuntar(cfg, pr[0], principal)
+    return _respuesta_ajustes(leer_config(), cliente)
+
+
+def api_miktex_autoinstalar(b):
+    """Cambia la configuración de MiKTeX: solo si la interfaz confirma que el usuario lo ha pedido."""
+    if b.get("confirmado") is not True:
+        raise ApiError(400, "Hay que confirmar el cambio en la configuración de MiKTeX.")
+    return diagnostico.arreglar_autoinstalar()
+
+
 def api_actualizar_aplicar():
     try:
         return actualizar.aplicar(APP)
@@ -1831,7 +1905,8 @@ def api_git_commit(b):
 # ------------------------------------------------------------ HTTP
 SIN_PROYECTO = {"/api/inicio", "/api/config", "/api/proyecto_abrir", "/api/proyecto_nuevo", "/api/proyecto_olvidar",
                 "/api/plantilla", "/api/elegir_carpeta", "/api/elegir_zip", "/api/zip_abrir",
-                "/api/actualizar_estado", "/api/actualizar_aplicar", "/api/diagnostico"}   # funcionan sin proyecto abierto
+                "/api/actualizar_estado", "/api/actualizar_aplicar", "/api/diagnostico",
+                "/api/ajustes", "/api/miktex_autoinstalar"}   # funcionan sin proyecto abierto
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1980,10 +2055,13 @@ class Handler(BaseHTTPRequestHandler):
             return {"/api/inicio": api_inicio,
                     "/api/actualizar_estado": api_actualizar_estado,
                     "/api/diagnostico": lambda: api_diagnostico(self.headers.get("X-Proyecto", "")),
+                    "/api/ajustes": lambda: api_ajustes_get(self.headers.get("X-Proyecto", "")),
                     "/api/config": lambda: {"python_figuras": leer_config().get("python_figuras")}}.get(p, lambda: None)()
         b = self.cuerpo
         return {
             "/api/config": lambda: api_config_post(b),
+            "/api/ajustes": lambda: api_ajustes_post(b, self.headers.get("X-Proyecto", "")),
+            "/api/miktex_autoinstalar": lambda: api_miktex_autoinstalar(b),
             "/api/proyecto_abrir": lambda: api_proyecto_abrir(b),
             "/api/proyecto_nuevo": lambda: api_proyecto_nuevo(b),
             "/api/proyecto_olvidar": lambda: api_proyecto_olvidar(b),

@@ -257,6 +257,24 @@ def _otro_motor(motor, raiz=None):
                      "Es parte de MiKTeX: ejecuta `instalar.cmd` otra vez, o quita esa línea del documento principal para compilar con LuaLaTeX.", raiz=raiz)
 
 
+def arreglar_autoinstalar(raiz=None):
+    """Pone [MPM]AutoInstall=1 en la configuración de MiKTeX del usuario. Solo se llama tras confirmarlo en la
+    interfaz. -> {ok, mensaje, fila}: fila es la comprobación repetida después del cambio."""
+    exe = _buscar("initexmf", raiz)
+    if not exe:
+        return {"ok": False, "mensaje": "No se encuentra initexmf: MiKTeX no está instalado o no está en el PATH.",
+                "fila": None}
+    rc, linea = _ejecutar([exe, "--set-config-value", "[MPM]AutoInstall=1"])
+    limpiar_cache()
+    fila = _autoinstalar(raiz)
+    if rc == 0 and fila and fila["estado"] == "ok":
+        return {"ok": True, "mensaje": "Hecho: MiKTeX descargará solo los paquetes que falten al compilar.", "fila": fila}
+    motivo = linea if rc is None or rc != 0 else "el valor no ha cambiado"
+    return {"ok": False, "mensaje": _corto(f"MiKTeX no ha aceptado el cambio ({motivo or f'código {rc}'}). Ábrelo desde "
+                                           "MiKTeX Console → Ajustes → «Instalar paquetes que falten al vuelo» → Siempre."),
+            "fila": fila}
+
+
 def _seguro(id_, nombre, f):
     try:
         return f()

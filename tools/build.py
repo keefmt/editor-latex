@@ -32,7 +32,18 @@ BUILD = ROOT / "build"
 SOLO = ".solo"   # oculta: ninguna carpeta del proyecto puede llamarse asi
 JOB = "main"
 _modo = {"solo": False}
-TIMEOUT = 300
+
+
+def _tiempo_maximo():
+    """Segundos por paso: el ajuste «Tiempo máximo de compilación» del editor, o 300."""
+    try:
+        t = int(os.environ.get("EDITOR_TIMEOUT") or 300)
+    except ValueError:
+        return 300
+    return t if 60 <= t <= 3600 else 300
+
+
+TIMEOUT = _tiempo_maximo()
 # En TeX Live evita que TeX parta las lineas del log; MiKTeX lo ignora (ver unir_lineas)
 ENV = dict(os.environ, max_print_line="10000", error_line="254", half_error_line="238")
 SUMATRA = str(Path(__file__).resolve().parents[2] / "tools_ext" / "SumatraPDF" / "SumatraPDF-3.6.1-64.exe")
