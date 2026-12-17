@@ -226,6 +226,8 @@ body.arrastrando iframe { pointer-events: none; }
 /* en las pestañas de la izquierda (solo icono) la insignia va en la esquina */
 .ltabs .insignia { position: absolute; top: -4px; right: 0; margin: 0; padding: 0 var(--s1); line-height: 15px; min-width: 15px; font-size: 11px; text-align: center; }
 .lpanel { flex: 1; min-height: 0; overflow: auto; font-size: var(--fs-2); }
+#todos-filtro-barra { position: static; }
+#todos-autor { width: 100%; }
 .lpanel-barra { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding: var(--s2); border-bottom: 1px solid var(--borde-suave); position: sticky; top: 0; background: var(--superficie); z-index: 1; }
 .lpanel-estado { padding: var(--s1) var(--s2); color: var(--texto-2); font-size: var(--fs-1); }
 .lista-nav { padding: var(--s1) var(--s2) var(--s2); }

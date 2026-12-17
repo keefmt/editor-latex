@@ -121,7 +121,7 @@ La columna izquierda tiene cinco pestañas:
 |---|---|
 | Ficheros | Documentos del proyecto, con palabras y pendientes. `main.tex` y el preámbulo están en el grupo «estructura», plegado |
 | Esquema | Secciones del fichero abierto |
-| Pendientes | Todos los `\todo` del proyecto |
+| Pendientes | Todos los `\todo` del proyecto, con autor opcional, filtro por autor y exportación a texto o PDF |
 | Buscar | Búsqueda en todo el proyecto, con expresiones regulares |
 | Figuras | Figuras y tablas, con vista previa |
 

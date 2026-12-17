@@ -757,7 +757,31 @@ def api_search(q):
 
 
 RE_TODO_CMD = re.compile(r"\\(?:todo|TODO)\b")
-RE_TODO_COM = re.compile(r"(?<!\\)%\s*(TODO|FIXME)\b[:\s-]*(.*)$", re.I)
+RE_TODO_COM = re.compile(r"(?<!\\)%\s*(TODO|FIXME)\b(?:\(([^)]*)\))?[:\s-]*(.*)$", re.I)
+RE_TODO_AUTOR = re.compile(r"(?<![\w])author\s*=\s*", re.I)
+
+
+def _autor_de_opciones(opc):
+    """Valor de author=.. en las opciones de \\todo (con o sin llaves). '' si no hay."""
+    if not opc:
+        return ""
+    m = RE_TODO_AUTOR.search(opc)
+    if not m:
+        return ""
+    cuerpo, _ = _grupo(opc, m.end())
+    if cuerpo is None:
+        resto = opc[m.end():]
+        nivel, fin = 0, len(resto)
+        for k, c in enumerate(resto):
+            if c == "{":
+                nivel += 1
+            elif c == "}":
+                nivel -= 1
+            elif c == "," and nivel <= 0:
+                fin = k
+                break
+        cuerpo = resto[:fin]
+    return " ".join(cuerpo.split())
 
 
 def _enmascarar_comentarios(t):
@@ -789,7 +813,7 @@ def _opcional_balanceado(t, i):
 
 
 def extraer_todos(texto, rel=""):
-    """\\todo[..]{..} (opciones y llaves anidadas) y % TODO / % FIXME -> [{fichero, linea, texto, inline}]."""
+    """\\todo[..]{..} (opciones y llaves anidadas) y % TODO / % FIXME -> [{fichero, linea, texto, inline, tipo, autor}]."""
     res = []
     limpio = _enmascarar_comentarios(texto)
     for m in RE_TODO_CMD.finditer(limpio):
@@ -802,15 +826,16 @@ def extraer_todos(texto, rel=""):
             continue
         res.append({"fichero": rel, "linea": limpio.count("\n", 0, m.start()) + 1,
                     "texto": cuerpo[:MAX_LINEA], "inline": bool(opc and "inline" in opc),
-                    "tipo": "todo"})
+                    "tipo": "todo", "autor": _autor_de_opciones(opc)[:MAX_LINEA]})
     for n, linea in enumerate(texto.split("\n"), 1):
         m = RE_TODO_COM.search(linea)
         if m:
             marca = m.group(1).upper()
-            resto = m.group(2).strip()
+            autor = " ".join((m.group(2) or "").split())
+            resto = m.group(3).strip()
             res.append({"fichero": rel, "linea": n,
                         "texto": (resto if marca == "TODO" else f"FIXME: {resto}")[:MAX_LINEA],
-                        "inline": False, "tipo": "comentario"})
+                        "inline": False, "tipo": "comentario", "autor": autor[:MAX_LINEA]})
     return sorted(res, key=lambda r: r["linea"])
 
 

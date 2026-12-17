@@ -764,4 +764,31 @@ module.exports = [
     assert.equal(fs.readFileSync(hecho, 'utf8'), 'x', 'una sola vez');
     await b.boton('Cancelar');
   }],
+  ['Pendientes: autor en la fila, filtro «N de M» y diálogo Exportar con «Copiar como texto»', async (b, e) => {
+    const f = path.join(e.proyecto, 'capitulos', 'zz_autores.tex');
+    fs.writeFileSync(f, '% TODO(Ana): uno\n\\todo[author={Luis Pérez}]{dos}\n\\todo{tres}\n');
+    try {
+      await b.ev("Object.defineProperty(navigator,'clipboard',{value:{writeText:async(t)=>{window.__copiado=t}},configurable:true});1");
+      await b.clic('#ltab-todos');
+      await b.clic('#btn-todos-refrescar');
+      await b.espera("document.getElementById('todos-contador').textContent==='3 pendientes'&&document.querySelectorAll('#lista-todos .nav-etq').length>=2", 'los pendientes con autor');
+      const etqs = await b.ev("[...document.querySelectorAll('#lista-todos .nav-etq')].map(x=>x.textContent)");
+      assert.ok(etqs.includes('Ana') && etqs.includes('Luis Pérez'), etqs.join());
+      const ops = await b.ev("[...document.querySelectorAll('#todos-autor option')].map(x=>x.textContent)");
+      assert.deepStrictEqual(ops, ['Todos los autores', 'Ana', 'Luis Pérez', 'Sin autor']);
+      await b.ev("(()=>{const s=document.getElementById('todos-autor');s.value='Ana';s.dispatchEvent(new Event('change'));return 1})()");
+      await b.espera("document.getElementById('todos-contador').textContent==='1 de 3 pendientes'", 'el filtro por autor');
+      assert.strictEqual(await b.ev("document.getElementById('ltab-todos-n').textContent"), '3', 'la insignia cuenta todos');
+      await b.clic('#btn-todos-exportar');
+      await titulo(b, 'Exportar pendientes');
+      assert.match(await b.ev("document.getElementById('modal-cuerpo').textContent"), /zz_autores\.tex[\s\S]*\[Ana\]: uno/);
+      assert.ok(!(await b.ev("document.getElementById('modal-cuerpo').textContent")).includes('tres'), 'la vista previa respeta el filtro');
+      await b.boton('Copiar como texto');
+      await b.espera("window.__copiado&&window.__copiado.startsWith('Pendientes')", 'copiar la lista');
+      assert.match(await b.ev('window.__copiado'), /l\.1 \[Ana\]: uno/);
+      await b.boton('Cerrar');
+      await b.ev("(()=>{const s=document.getElementById('todos-autor');s.value='';s.dispatchEvent(new Event('change'));return 1})()");
+    } finally { fs.rmSync(f, { force: true }); }
+    await b.clic('#btn-todos-refrescar');
+  }],
 ];

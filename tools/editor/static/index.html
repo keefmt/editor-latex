@@ -102,7 +102,11 @@
     <div id="panel-todos" class="lpanel" role="tabpanel" aria-label="Pendientes" hidden>
       <div class="lpanel-barra">
         <strong id="todos-contador">Pendientes</strong>
+        <button id="btn-todos-exportar" title="Exportar la lista de pendientes" aria-label="Exportar la lista de pendientes">Exportar</button>
         <button id="btn-todos-refrescar" class="solo-icono" title="Refrescar pendientes" aria-label="Refrescar pendientes"><svg class="icono"><use href="#i-refrescar"/></svg></button>
+      </div>
+      <div class="lpanel-barra" id="todos-filtro-barra" hidden>
+        <select id="todos-autor" aria-label="Filtrar pendientes por autor"></select>
       </div>
       <div id="lista-todos" class="lista-nav"></div>
     </div>

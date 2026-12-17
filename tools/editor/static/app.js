@@ -2503,15 +2503,35 @@
     state.todos = Array.isArray(r.data) ? r.data : [];
     pintarTodos();
   }
+  const SIN_AUTOR = '\u0000sin';   // valor del filtro «Sin autor» (no puede ser un nombre real)
+  let filtroAutor = '';              // '' = todos
+  const todosFiltrados = () => (state.todos || []).filter((t) =>
+    !filtroAutor || (filtroAutor === SIN_AUTOR ? !t.autor : t.autor === filtroAutor));
+  function pintarFiltroAutores() {
+    const lista = state.todos || [], sel = $('todos-autor');
+    const autores = [...new Set(lista.map((t) => t.autor).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+    const haySin = lista.some((t) => !t.autor);
+    if (filtroAutor && filtroAutor !== SIN_AUTOR && !autores.includes(filtroAutor)) filtroAutor = '';
+    if (filtroAutor === SIN_AUTOR && !haySin) filtroAutor = '';
+    sel.textContent = '';
+    sel.append(el('option', { value: '', text: 'Todos los autores' }));
+    for (const a of autores) sel.append(el('option', { value: a, text: a }));
+    if (autores.length && haySin) sel.append(el('option', { value: SIN_AUTOR, text: 'Sin autor' }));
+    sel.value = filtroAutor;
+    $('todos-filtro-barra').hidden = !autores.length;   // sin ningún autor en el proyecto no hay nada que filtrar
+  }
   function pintarTodos() {
-    const lista = state.todos || [], cont = $('lista-todos');
+    const todos = state.todos || [], cont = $('lista-todos');
+    pintarFiltroAutores();
+    const lista = todosFiltrados();
     const plegados = new Set([...cont.querySelectorAll('details:not([open])')].map((d) => d.dataset.fichero));
     cont.textContent = '';
-    $('todos-contador').textContent = lista.length
-      ? lista.length + (lista.length === 1 ? ' pendiente' : ' pendientes') : 'Sin pendientes';
+    $('todos-contador').textContent = !todos.length ? 'Sin pendientes'
+      : filtroAutor ? lista.length + ' de ' + todos.length + ' pendientes'
+        : todos.length + (todos.length === 1 ? ' pendiente' : ' pendientes');
     const ins = $('ltab-todos-n');
-    ins.hidden = !lista.length;
-    ins.textContent = lista.length > 99 ? '99+' : String(lista.length);
+    ins.hidden = !todos.length;
+    ins.textContent = todos.length > 99 ? '99+' : String(todos.length);
     for (const [fichero, items] of grupoPorFichero(lista)) {
       const det = el('details', { class: 'nav-grupo', open: !plegados.has(fichero), 'data-fichero': fichero },
         el('summary', { text: fichero + ' (' + items.length + ')' }));
@@ -2519,6 +2539,7 @@
         det.append(filaNav('', () => { openFile(it.fichero, it.linea); },
           el('span', { class: 'nav-n', text: String(it.linea) }),
           el('span', { text: it.texto || '(vacío)' }),
+          it.autor ? el('span', { class: 'nav-etq', text: it.autor }) : null,
           it.inline ? el('span', { class: 'nav-etq', text: 'inline' }) : null,
           it.tipo === 'comentario' ? el('span', { class: 'nav-etq', text: '%' }) : null));
       }
@@ -2526,6 +2547,72 @@
     }
   }
   $('btn-todos-refrescar').addEventListener('click', cargarTodos);
+  $('todos-autor').addEventListener('change', () => { filtroAutor = $('todos-autor').value; pintarTodos(); });
+
+  // Exportar los pendientes (los del filtro actual) como texto o PDF
+  function informePendientes(lista) {
+    const lineas = ['Pendientes · ' + state.nombre, new Date().toLocaleString('es-ES')
+      + (filtroAutor ? ' · ' + (filtroAutor === SIN_AUTOR ? 'sin autor' : 'autor: ' + filtroAutor) : ''), ''];
+    if (!lista.length) lineas.push('Sin pendientes.');
+    for (const [fichero, items] of grupoPorFichero(lista)) {
+      lineas.push(fichero + ' (' + items.length + ')');
+      for (const it of items) lineas.push('  l.' + it.linea + (it.autor ? ' [' + it.autor + ']' : '') + ': ' + (it.texto || '(vacío)'));
+      lineas.push('');
+    }
+    return lineas.join('\n').replace(/\n+$/, '');
+  }
+  function imprimirPendientes(lista) {
+    const w = window.open('', '_blank');
+    if (!w) { mensaje('El navegador ha bloqueado la ventana de impresión. Permite las ventanas emergentes para esta página.', true); return; }
+    const d = w.document, h = (t, txt, a) => { const n = d.createElement(t); if (txt != null) n.textContent = txt; if (a) for (const k in a) n.setAttribute(k, a[k]); return n; };
+    d.title = 'Pendientes · ' + state.nombre;
+    d.head.append(h('meta', null, { charset: 'utf-8' }), h('style', 'body{font:12pt/1.4 sans-serif;margin:2cm}h1{font-size:16pt;margin:0}p.f{color:#555;margin:.2em 0 1em}'
+      + 'h2{font-size:12pt;margin:1em 0 .3em;border-bottom:1px solid #999}table{border-collapse:collapse;width:100%}td{padding:2px 6px;vertical-align:top}'
+      + 'td.l{width:3em;text-align:right;color:#555}td.a{width:9em;font-weight:bold}'));
+    d.body.append(h('h1', 'Pendientes · ' + state.nombre),
+      h('p', new Date().toLocaleString('es-ES') + (filtroAutor ? ' · ' + (filtroAutor === SIN_AUTOR ? 'sin autor' : 'autor: ' + filtroAutor) : ''), { class: 'f' }));
+    if (!lista.length) d.body.append(h('p', 'Sin pendientes.'));
+    for (const [fichero, items] of grupoPorFichero(lista)) {
+      d.body.append(h('h2', fichero + ' (' + items.length + ')'));
+      const tb = h('table');
+      for (const it of items) {
+        const tr = h('tr');
+        tr.append(h('td', String(it.linea), { class: 'l' }), h('td', it.autor || '', { class: 'a' }), h('td', it.texto || '(vacío)'));
+        tb.append(tr);
+      }
+      d.body.append(tb);
+    }
+    w.focus();
+    w.print();
+  }
+  async function exportarPendientes() {
+    if (state.todos === null) await cargarTodos();
+    const lista = todosFiltrados();
+    const nota = el('p', { class: 'ayuda', role: 'status' });
+    const previa = el('div', { class: 'previa-todos', style: 'max-height:50vh;overflow:auto' });
+    previa.append(el('p', { class: 'ayuda', text: state.nombre + ' · ' + new Date().toLocaleString('es-ES')
+      + (filtroAutor ? ' · ' + (filtroAutor === SIN_AUTOR ? 'sin autor' : 'autor: ' + filtroAutor) : '') + ' · '
+      + lista.length + (lista.length === 1 ? ' pendiente' : ' pendientes') }));
+    for (const [fichero, items] of grupoPorFichero(lista)) {
+      previa.append(el('strong', { text: fichero + ' (' + items.length + ')' }));
+      const ul = el('ul');
+      for (const it of items) ul.append(el('li', { text: 'l.' + it.linea + (it.autor ? ' [' + it.autor + ']' : '') + ': ' + (it.texto || '(vacío)') }));
+      previa.append(ul);
+    }
+    if (!lista.length) previa.append(el('p', { text: 'Sin pendientes.' }));
+    await dialogo('Exportar pendientes', el('div', null, previa, nota), [
+      {
+        texto: 'Copiar como texto', valor: 'copiar',
+        alPulsar: async () => {
+          nota.textContent = (await copiarTexto(informePendientes(lista))) ? 'Lista copiada al portapapeles.' : 'No se pudo copiar al portapapeles.';
+          return false;
+        },
+      },
+      { texto: 'Imprimir o guardar PDF', valor: 'imprimir', alPulsar: async () => { imprimirPendientes(lista); return false; } },
+      { texto: 'Cerrar', valor: null, cls: 'primario' },
+    ], true);
+  }
+  $('btn-todos-exportar').addEventListener('click', exportarPendientes);
 
   // --- Buscar y reemplazar en el fichero abierto (Ctrl+F / Ctrl+H)
   const BUS = { re: null, halladas: [], i: -1, capa: null, marca: null, timer: null };
@@ -3035,6 +3122,7 @@
       { etq: 'Abrir la tabla, la etiqueta o la cita bajo el cursor', tipo: 'F12', grupo: 'Escribir', ic: 'i-fichero', run: () => irADestino(destinoEn(cm.getCursor())), ok: () => !!state.path },
       { etq: 'Atajos de teclado', tipo: 'F1', grupo: 'Ventana', ic: 'i-lista', run: abrirAtajos },
       { etq: 'Ajustes', tipo: 'Acción', alias: 'preferencias configuracion opciones tema letra autoguardado tabulador sumatra copias miktex', ic: 'i-ajustes', run: abrirAjustes },
+      { etq: 'Exportar pendientes (TODOs)', tipo: 'Acción', alias: 'todo todos pendientes exportar imprimir autor', ic: 'i-lista', run: exportarPendientes, ok: () => !!PROYECTO },
       { etq: 'Diagnóstico del entorno', tipo: 'Acción', alias: 'diagnostico entorno programas instalacion miktex', ic: 'i-check', run: diagnosticoEntorno },
       { etq: 'Cambiar de proyecto o crear uno nuevo', tipo: 'Acción', ic: 'i-carpeta', run: clic('btn-proyectos') },
       { etq: 'Abrir un proyecto desde un ZIP…', tipo: 'Acción', alias: 'importar overleaf', ic: 'i-zip', run: abrirZip },
