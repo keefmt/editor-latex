@@ -389,7 +389,6 @@ def api_tree():
     return {"files": files, "raiz": ident(ROOT), "nombre": ROOT.name, "tesis": es_tesis(), "principal": PRINCIPAL}
 
 
-RE_BIB = re.compile(r"^\s*@(\w+)\s*[{(]\s*([^,\s]+)\s*,", re.M)
 RE_LABEL = re.compile(r"\\label\{([^}]+)\}")
 
 
@@ -597,7 +596,7 @@ def api_completions():
     for bib in (b for b in bibs if b.is_file()):
         texto = decode(bib.read_bytes())
         info.update(describir_citas(texto))
-        for tipo, clave in RE_BIB.findall(texto):
+        for tipo, clave in RE_ENTRADA.findall(texto):
             if tipo.lower() not in ("comment", "string", "preamble"):
                 cites.append(clave)
     labels = {}

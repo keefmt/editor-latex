@@ -218,7 +218,7 @@
 
   /* ===================== 4. CodeMirror ===================== */
   // Plegado: \section (y demás títulos) hasta el siguiente del mismo nivel o superior, y \begin{X}…\end{X}
-  const NIVEL_PLEGADO = { part: 0, chapter: 1, section: 2, subsection: 3, subsubsection: 4 };
+  const NIVEL_SECCION = { part: 0, chapter: 1, section: 2, subsection: 3, subsubsection: 4 };   // también para el esquema
   const RE_PLEGADO = /^\s*\\(part|chapter|section|subsection|subsubsection)\*?\s*[[{]/;
   const sinComentario = (t) => t.replace(/(^|[^\\])%.*$/, '$1');
   function rangoPlegable(ed, ini) {
@@ -228,7 +228,7 @@
       let fin = n;
       for (let l = n + 1; l <= ult; l++) {
         const x = sinComentario(ed.getLine(l)), m = RE_PLEGADO.exec(x);
-        if ((m && NIVEL_PLEGADO[m[1]] <= NIVEL_PLEGADO[sec[1]]) || x.includes('\\end{document}')) break;
+        if ((m && NIVEL_SECCION[m[1]] <= NIVEL_SECCION[sec[1]]) || x.includes('\\end{document}')) break;
         if (ed.getLine(l).trim()) fin = l;
       }
       return fin > n ? { from: { line: n, ch: crudo.length }, to: { line: fin, ch: ed.getLine(fin).length } } : undefined;
@@ -382,7 +382,7 @@
       cm.setCursor({ line: 0, ch: 0 });
       for (let l = cm.firstLine(); l <= cm.lastLine(); l++) {
         const m = RE_PLEGADO.exec(sinComentario(cm.getLine(l)));
-        if (m && NIVEL_PLEGADO[m[1]] >= 2) cm.foldCode({ line: l, ch: 0 }, null, 'fold');
+        if (m && NIVEL_SECCION[m[1]] >= 2) cm.foldCode({ line: l, ch: 0 }, null, 'fold');
       }
     });
   }
@@ -2234,7 +2234,6 @@
   }
 
   // --- Esquema del capítulo (se calcula en el cliente)
-  const NIVEL_SEC = { part: 0, chapter: 1, section: 2, subsection: 3, subsubsection: 4 };
   const RE_SEC = /\\(part|chapter|section|subsection|subsubsection)\*?\s*(?:\[[^\]]*\])?\s*\{/;
   const RE_FLOT_INI = /\\begin\{(figure|table)\*?\}/;
   const RE_FLOT_FIN = /\\end\{(figure|table)\*?\}/;
@@ -2266,7 +2265,7 @@
       const ms = RE_SEC.exec(linea);
       if (ms) {
         const tit = limpiarTitulo(hastaCierre(linea, ms.index + ms[0].length));
-        items.push({ linea: n, nivel: NIVEL_SEC[ms[1]], tipo: ms[1], texto: tit || '(sin título)' });
+        items.push({ linea: n, nivel: NIVEL_SECCION[ms[1]], tipo: ms[1], texto: tit || '(sin título)' });
       }
       const mi = RE_FLOT_INI.exec(linea);
       if (mi) {
@@ -3380,7 +3379,7 @@
   function chatCopiar(texto) {
     return el('button', { type: 'button', text: 'Copiar', onclick: async (e) => {
       const b = e.currentTarget;
-      try { await navigator.clipboard.writeText(texto); b.textContent = 'Copiado'; } catch (err) { b.textContent = 'No se pudo copiar'; }
+      b.textContent = (await copiarTexto(texto)) ? 'Copiado' : 'No se pudo copiar';
       setTimeout(() => { b.textContent = 'Copiar'; }, 2000);
     } });
   }

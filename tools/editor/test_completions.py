@@ -79,6 +79,16 @@ def test_titulo_dentro_de_un_entorno_envolvente():
     assert server.describir_etiquetas(t) == {"sec:d": "Datos", "fig:v": "", "sec:o": "Otros"}
 
 
+def test_las_citas_se_leen_igual_para_completar_y_para_ir_a_la_definicion(tmp_path, monkeypatch):
+    (tmp_path / "bib").mkdir()
+    (tmp_path / "capitulos").mkdir()
+    bib = "@comment{no, x}\n@string{s = {x}}\n@article{uno2020,\n title={x}}\n  @book( dos2021 ,\n title={y}}\n"
+    (tmp_path / "bib" / "tesis.bib").write_text(bib, encoding="utf-8")
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    assert server.api_completions()["cites"] == ["dos2021", "uno2020"]
+    assert [server.api_definicion({"tipo": ["cita"], "clave": [c]})["linea"] for c in ("uno2020", "dos2021")] == [3, 5]
+
+
 def test_api_completions_lista_graficos_y_ficheros_tex_sin_salir_del_proyecto(tmp_path, monkeypatch):
     (tmp_path / "capitulos").mkdir()
     (tmp_path / "figuras" / "cap01").mkdir(parents=True)
