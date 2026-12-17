@@ -52,6 +52,29 @@ const ERRORES = [
 const RARO = 'Package raro Error: algo | raro. | l.9 \\raro';
 
 module.exports = [
+  ['con el panel derecho plegado hay un botón Compilar en la cabecera', async (b) => {
+    const cab = () => b.ev(`(()=>{const x=document.getElementById('btn-compilar-cab');if(!x)return null;const r=x.getBoundingClientRect();return {vis:!!x.getClientRects().length,alto:Math.round(r.height),txt:x.textContent.trim(),dis:x.disabled,cls:x.className}})()`);
+    await b.tamano(1024, 768); await b.abrir(); await b.fichero(C1); await dormir(300);
+    let m = await cab();
+    assert.ok(m && m.vis && m.alto === 30 && m.txt === 'Compilar' && /primario/.test(m.cls), JSON.stringify(m));
+    assert.equal(await b.visible('#btn-compilar'), false);
+    await b.clic('#btn-compilar-cab');
+    await b.espera("document.getElementById('btn-compilar').disabled", 'empezar a compilar');
+    assert.equal((await cab()).dis, true, 'durante la compilación el botón de la cabecera se desactiva');
+    await b.espera("!document.getElementById('btn-compilar').disabled", 'terminar de compilar', 120000);
+    assert.equal((await cab()).dis, false);
+    assert.ok(await b.ev('window.__editor.state.lastBuild.ok'));
+    // Con el panel desplegado el botón sobra: no se ve
+    await b.tecla('2', 1);
+    await b.espera("document.getElementById('vista-editor').className.indexOf('sin-panel')<0", 'desplegar el panel');
+    assert.equal((await cab()).vis, false);
+    await b.tecla('2', 1);
+    await b.espera("document.getElementById('vista-editor').className.indexOf('sin-panel')>=0", 'plegar el panel');
+    assert.equal((await cab()).vis, true);
+    // A 1366 el panel empieza desplegado
+    await b.tamano(1366, 768); await b.ev('localStorage.clear();1'); await b.abrir(); await b.fichero(C1); await dormir(300);
+    assert.equal((await cab()).vis, false);
+  }],
   ['la lista de Figuras tiene filas de 40 px y con la vista previa abierta se ven al menos 5', async (b) => {
     await b.fichero(C1);
     await b.ev("document.getElementById('ltab-recursos').click();1");

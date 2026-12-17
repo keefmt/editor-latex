@@ -972,7 +972,7 @@
     $('btn-compilar-solo').disabled = !(/^(capitulos|apendices)\/.+\.tex$/.test(p));
   }
   function ocupadoBuild(v, cancelable) {
-    ['btn-compilar', 'btn-motor', 'btn-refs', 'btn-limpiar', 'btn-word', 'chk-sin-img'].forEach((id) => { $(id).disabled = v; });
+    ['btn-compilar', 'btn-compilar-cab', 'btn-motor', 'btn-refs', 'btn-limpiar', 'btn-word', 'chk-sin-img'].forEach((id) => { $(id).disabled = v; });
     $('btn-cancelar').hidden = !(v && cancelable);
     $('btn-cancelar').disabled = false;
     if (v) $('btn-compilar-solo').disabled = true; else actualizarBotonSolo();
@@ -1355,6 +1355,7 @@
   }
 
   $('btn-compilar').addEventListener('click', () => compilar(false));
+  $('btn-compilar-cab').addEventListener('click', () => compilar(false));
   $('btn-compilar-solo').addEventListener('click', () => compilar(true));
   $('btn-limpiar').addEventListener('click', () => compilar(false, true));
   $('btn-cancelar').addEventListener('click', async () => {
@@ -1955,6 +1956,7 @@
       b.setAttribute('aria-expanded', plegado ? 'false' : 'true');
       $(L.icono).setAttribute('href', '#' + (plegado ? L.abre : L.cierra));
     }
+    $('btn-compilar-cab').hidden = !ocultoLado('panel');   // sin el panel derecho no se ve el botón Compilar de la barra de compilación
     PLEG.aplicar();   // recalcula los anchos y refresca el editor
   }
   function alternarPlegado(cual) {
