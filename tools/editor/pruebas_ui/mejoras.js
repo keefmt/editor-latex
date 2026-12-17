@@ -546,6 +546,23 @@ module.exports = [
     await b.abrir();
     assert.equal((await medir()).panel, mio, 'no respeta el ancho elegido');
   }],
+  ['n.º 13: \\includegraphics{ e \\input{ ofrecen los ficheros del proyecto y se completan con Tab', async (b) => {
+    await b.fichero(C1);
+    await b.alFinal();
+    await b.escribir('\n\\includegraphics{ma');
+    await b.espera("!!document.querySelector('.CodeMirror-hints')", 'la lista de imágenes');
+    assert.deepEqual(await b.ev("[...document.querySelectorAll('.CodeMirror-hint .ac-cmd')].map(x=>x.textContent)"), ['figuras/cap01/mapa']);
+    await dormir(100);
+    await b.tecla('Tab');
+    await b.espera("window.__editor.cm.getValue().includes('\\\\includegraphics{figuras/cap01/mapa}')", 'insertar la ruta');
+    await b.tecla('End');
+    await b.escribir('\n\\input{ta');
+    await b.espera("!!document.querySelector('.CodeMirror-hints')", 'la lista de ficheros .tex');
+    assert.deepEqual(await b.ev("[...document.querySelectorAll('.CodeMirror-hint .ac-cmd')].map(x=>x.textContent)"), ['tablas/datos']);
+    await dormir(100);
+    await b.tecla('Enter');
+    await b.espera("window.__editor.cm.getValue().includes('\\\\input{tablas/datos}')", 'insertar el fichero');
+  }, { ficheros: { ...MINITESIS, 'figuras/cap01/mapa.png': 'x', 'tablas/datos.tex': 'a\n' } }],
   ['Buscar enseña la palabra aunque esté al final de un párrafo largo', async (b) => {
     for (const [q, re] of [['calabaza', false], ['calaba.a', true]]) {
       await b.ev(`document.getElementById('ltab-buscar').click();document.getElementById('buscar-q').value='${q}';document.getElementById('buscar-re').checked=${re};document.getElementById('form-buscar').requestSubmit();1`);

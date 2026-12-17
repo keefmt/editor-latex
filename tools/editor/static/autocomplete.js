@@ -3,7 +3,8 @@
  * Expone window.TesisAutocomplete = { instalar(cm, getDatos), paradas(cm, desde, hasta, saltarYa) }.
  * getDatos() devuelve el objeto de /api/completions:
  *   { cites:[str], citas_info:{clave: 'Autor (año). Título'}, labels:[str],
- *     labels_info:{etiqueta: 'pie o título'}, macros:[{nombre,nargs}], siglas:[{clave,corta,larga}] }
+ *     labels_info:{etiqueta: 'pie o título'}, macros:[{nombre,nargs}], siglas:[{clave,corta,larga}],
+ *     ficheros:{graficos:[ruta sin extensión], tex:[ruta sin extensión]} }
  *
  * Clases CSS del popup (además de las de show-hint: .CodeMirror-hints, .CodeMirror-hint,
  * .CodeMirror-hint-active):
@@ -102,6 +103,8 @@
     { tipo: 'ref', re: new RegExp('\\\\(?:[cC]ref|ref|eqref|pageref|autoref|vref|nameref)\\*?' + OPC + '\\{([^}]*)$'), coma: true },
     { tipo: 'sigla', re: new RegExp('\\\\(?:[Gg][Ll][Ss][A-Za-z]*|[Aa][Cc][Rr][A-Za-z]*|ACR[A-Za-z]*)\\*?' + OPC + '\\{([^}]*)$'), coma: false },
     { tipo: 'entorno', re: /\\begin\{([^}]*)$/, coma: false },
+    { tipo: 'grafico', re: new RegExp('\\\\includegraphics\\*?' + OPC + '\\{([^}]*)$'), coma: false },
+    { tipo: 'fichero', re: /\\input\{([^}]*)$/, coma: false },
   ];
   const RE_CMD = /\\([A-Za-z@]*\*?)$/;
 
@@ -276,6 +279,10 @@
       filas = filtrar(todos, c.prefijo, (x) => x[0]).map(([n, d]) => ({
         clave: n, desc: d, tpl: n + '}' + mid(n) + '\\end{' + n + '}', entorno: true,
       }));
+    } else if (c.tipo === 'grafico' || c.tipo === 'fichero') {   // rutas desde la raíz, sin extensión
+      const f = datos.ficheros || {};
+      filas = filtrar(c.tipo === 'grafico' ? f.graficos || [] : f.tex || [], c.prefijo, (k) => k)
+        .map((k) => ({ clave: k, desc: c.tipo === 'grafico' ? 'imagen o PDF' : 'fichero .tex' }));
     } else if (c.tipo === 'sigla') {
       filas = filtrar(datos.siglas || [], c.prefijo, (s) => s.clave,
         (s) => s.clave + ' ' + s.corta + ' ' + s.larga)

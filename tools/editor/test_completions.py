@@ -77,3 +77,25 @@ def test_titulo_dentro_de_un_entorno_envolvente():
     t = (r"\begin{appendices}\section{Datos}\label{sec:d}\begin{figure}\caption{}\label{fig:v}\end{figure}"
          r"\section{Otros}\label{sec:o}\end{appendices}")
     assert server.describir_etiquetas(t) == {"sec:d": "Datos", "fig:v": "", "sec:o": "Otros"}
+
+
+def test_api_completions_lista_graficos_y_ficheros_tex_sin_salir_del_proyecto(tmp_path, monkeypatch):
+    (tmp_path / "capitulos").mkdir()
+    (tmp_path / "figuras" / "cap01").mkdir(parents=True)
+    (tmp_path / "tablas").mkdir()
+    (tmp_path / "build").mkdir()
+    (tmp_path / ".oculta").mkdir()
+    for f in ("figuras/cap01/mapa.pdf", "figuras/foto.PNG", "figuras/nota.txt", "build/x.pdf", ".oculta/y.png"):
+        (tmp_path / f).write_bytes(b"x")
+    (tmp_path / "tablas" / "datos.tex").write_text("a", encoding="utf-8")
+    (tmp_path / "capitulos" / "uno.tex").write_text("b", encoding="utf-8")
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    r = server.api_completions()["ficheros"]
+    assert r["graficos"] == ["figuras/cap01/mapa", "figuras/foto"]
+    assert r["tex"] == ["capitulos/uno", "tablas/datos"]
+    assert not any(x.startswith(("..", "/")) or ":" in x for x in r["graficos"] + r["tex"])
+
+
+def test_api_completions_ficheros_en_proyecto_vacio(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    assert server.api_completions()["ficheros"] == {"graficos": [], "tex": []}

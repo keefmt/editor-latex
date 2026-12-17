@@ -558,6 +558,33 @@ def describir_etiquetas(texto):
     return res
 
 
+EXT_GRAFICO = {".pdf", ".png", ".jpg", ".jpeg"}
+
+
+def ficheros_referenciables():
+    """Rutas (desde la raiz, sin extension) para completar \\includegraphics{ y \\input{.
+    Solo salen ficheros reales dentro del proyecto: sin build/, tools/, carpetas ocultas ni enlaces que salgan."""
+    raiz = ROOT.resolve()
+    graficos, tex = set(), set()
+    for f in ROOT.rglob("*"):
+        try:
+            partes = f.relative_to(ROOT).parts
+            ext = f.suffix.lower()
+            if (partes[0] in EXCL_TEX or any(x.startswith(".") for x in partes)
+                    or ext not in EXT_GRAFICO | {".tex"} or not f.is_file()):
+                continue
+            f.resolve().relative_to(raiz)
+        except (OSError, ValueError):
+            continue
+        rel = "/".join(partes)[:-len(ext)]
+        if ext == ".tex":
+            if rel != PRINCIPAL[:-4]:
+                tex.add(rel)
+        else:
+            graficos.add(rel)
+    return {"graficos": sorted(graficos, key=str.lower), "tex": sorted(tex, key=str.lower)}
+
+
 def api_completions():
     cites, info = [], {}
     tesis = es_tesis()
@@ -581,7 +608,7 @@ def api_completions():
             pass
     todo = "" if tesis else "\n".join(_leer(rel) for rel, _ in fuentes(".tex"))
     return {"cites": sorted(set(cites)), "citas_info": {c: info.get(c, "") for c in cites}, "labels": sorted(labels),
-            "labels_info": labels,
+            "labels_info": labels, "ficheros": ficheros_referenciables(),
             "macros": extraer_macros(_leer("config/macros.tex") if tesis else todo),
             "siglas": extraer_siglas(_leer("glosario/siglas.tex") if tesis else todo)}
 
