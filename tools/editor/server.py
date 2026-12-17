@@ -39,6 +39,7 @@ if str(TOOLS) not in sys.path:
     sys.path.append(str(TOOLS))
 from build import copiar, pdf_completo  # noqa: E402
 from trabajo_win import Trabajo  # noqa: E402
+import actualizar  # noqa: E402
 import capitulos  # noqa: E402
 import chat  # noqa: E402
 import copia_seguridad  # noqa: E402
@@ -1712,6 +1713,21 @@ def leer_estado_git(salida):
     return sorted(res, key=lambda x: (not x["tesis"], x["ruta"].lower()))
 
 
+def api_actualizar_estado():
+    """Compara la aplicación (no el proyecto abierto) con GitHub."""
+    try:
+        return actualizar.estado(APP)
+    except actualizar.ErrorActualizar as e:
+        raise ApiError(502, str(e))
+
+
+def api_actualizar_aplicar():
+    try:
+        return actualizar.aplicar(APP)
+    except actualizar.ErrorActualizar as e:
+        raise ApiError(409, str(e))
+
+
 def api_git_iniciar():
     """Historial de versiones para un proyecto que no lo tiene."""
     if git_tesis("rev-parse", "--show-prefix")[0] == 0:
@@ -1768,7 +1784,8 @@ def api_git_commit(b):
 
 # ------------------------------------------------------------ HTTP
 SIN_PROYECTO = {"/api/inicio", "/api/config", "/api/proyecto_abrir", "/api/proyecto_nuevo", "/api/proyecto_olvidar",
-                "/api/plantilla", "/api/elegir_carpeta", "/api/elegir_zip", "/api/zip_abrir"}   # funcionan sin proyecto abierto
+                "/api/plantilla", "/api/elegir_carpeta", "/api/elegir_zip", "/api/zip_abrir",
+                "/api/actualizar_estado", "/api/actualizar_aplicar"}   # funcionan sin proyecto abierto
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1915,6 +1932,7 @@ class Handler(BaseHTTPRequestHandler):
     def _ruta_inicio(self, m, p):
         if m == "GET":
             return {"/api/inicio": api_inicio,
+                    "/api/actualizar_estado": api_actualizar_estado,
                     "/api/config": lambda: {"python_figuras": leer_config().get("python_figuras")}}.get(p, lambda: None)()
         b = self.cuerpo
         return {
@@ -1926,6 +1944,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/elegir_carpeta": api_elegir_carpeta,
             "/api/elegir_zip": api_elegir_zip,
             "/api/zip_abrir": lambda: api_zip_abrir(b),
+            "/api/actualizar_aplicar": api_actualizar_aplicar,
         }.get(p, lambda: None)()
 
     def _error_permiso(self, e):
