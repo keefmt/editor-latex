@@ -138,7 +138,7 @@ Si no hay nada más que copiar, el segundo no se crea. No se copian la carpeta `
 
 ## Actualizar la aplicación
 
-El botón **Actualizar** de la cabecera busca en GitHub si hay una versión nueva de la aplicación (no de tu proyecto) y te enseña qué cambia. Si aceptas, la instala. Tus proyectos y tu configuración no se tocan.
+El botón **Actualizar**, en la cabecera y en la pantalla de proyectos, busca en GitHub si hay una versión nueva de la aplicación (no de tu proyecto) y te enseña qué cambia. Si aceptas, la instala. Tus proyectos y tu configuración no se tocan.
 
 Estados del botón:
 

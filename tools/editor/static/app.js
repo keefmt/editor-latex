@@ -1850,13 +1850,14 @@
   let actualizando = false;
   async function actualizarApp() {
     if (actualizando) return;
-    const btn = $('btn-actualizar'), txt = btn.querySelector('span');
-    const poner = (t, nueva) => { txt.textContent = t; btn.classList.toggle('primario', !!nueva); };
+    const btns = [$('btn-actualizar'), $('btn-actualizar-ini')];   // cabecera y pantalla de proyectos
+    const poner = (t, nueva) => btns.forEach((b) => { b.querySelector('span').textContent = t; b.classList.toggle('primario', !!nueva); });
+    const bloquear = (x) => btns.forEach((b) => { b.disabled = x; });
     const cerrar = [{ texto: 'Cerrar', valor: false, cls: 'primario' }];
-    actualizando = true; btn.disabled = true; poner('Buscando…');
+    actualizando = true; bloquear(true); poner('Buscando…');
     let r;
     try { r = await api('GET', '/api/actualizar_estado', undefined, 120000); }
-    finally { btn.disabled = false; }
+    finally { bloquear(false); }
     try {
       if (!r.ok) { poner('Actualizar'); await dialogo('No se pudo comprobar', el('p', { text: errTxt(r) }), cerrar); return; }
       const e = r.data;
@@ -1873,17 +1874,18 @@
         el('p', { class: 'ayuda', text: 'Tus proyectos y tu configuración no cambian. Al terminar tendrás que cerrar abrir.cmd y volver a abrirlo.' })),
       bloqueado ? cerrar : [{ texto: 'Ahora no', valor: false }, { texto: 'Actualizar', valor: true, cls: 'primario' }]);
       if (!ok || bloqueado) return;
-      btn.disabled = true; poner('Instalando…');
+      bloquear(true); poner('Instalando…');
       const a = await api('POST', '/api/actualizar_aplicar', {}, 120000);
-      btn.disabled = false;
+      bloquear(false);
       if (!a.ok) { poner('Actualizar'); await dialogo('No se ha actualizado', el('p', { text: errTxt(a) }), cerrar); return; }
       poner('Reinicia para usarla', true);
       await dialogo('Actualización instalada', el('div', null,
         el('p', { text: 'Ya tienes la versión ' + a.data.version_local + '. Para usarla: cierra la ventana negra de abrir.cmd (Ctrl+C), vuelve a abrir abrir.cmd y recarga esta página.' }),
         a.data.requiere_instalar.length > 0 && el('div', { class: 'caja-aviso', text: 'Cambió ' + a.data.requiere_instalar.join(', ') + ': ejecuta también instalar.cmd antes de abrir la aplicación.' })), cerrar);
-    } finally { actualizando = false; btn.disabled = false; }
+    } finally { actualizando = false; bloquear(false); }
   }
   $('btn-actualizar').addEventListener('click', actualizarApp);
+  $('btn-actualizar-ini').addEventListener('click', actualizarApp);
 
   /* ===================== 12b. Interfaz: tema, paneles, separadores, barra de estado ===================== */
   // Tema claro/oscuro: el atributo ya lo puso el script inline de <head>
