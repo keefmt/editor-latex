@@ -614,6 +614,12 @@ module.exports = [
   ['un .bib reescrito fuera de la app (Zotero) se nota al volver a la ventana y por sondeo, sin tocar lo que haya en el editor', async (b, e) => {
     const claves = () => b.ev('window.__editor.state.completions.cites.slice()');
     assert.deepEqual(await claves(), ['garcia2020']);
+    // lo que guarda el propio editor en el .bib no se anuncia como cambio de otro programa
+    await b.fichero('bib/tesis.bib'); await b.alFinal(); await b.escribir('\n@misc{propio2024,\n  title = {Mío},\n}\n');
+    await b.guardado();
+    await b.espera("window.__editor.state.completions.cites.includes('propio2024')", 'las citas tras guardar');
+    await b.ev("window.dispatchEvent(new Event('focus'));1"); await dormir(2500);
+    assert.ok(!/Bibliografía actualizada/.test(await b.txt('mensaje')), 'el propio guardado no avisa: ' + await b.txt('mensaje'));
     await b.fichero(C1); await b.alFinal(); await b.escribir(' texto sin guardar');
     const nuevo = (k) => `\n@book{${k},\n  author = {Pérez, Luis},\n  title = {Riego},\n  year = {2021},\n}\n`;
     e.escribir('bib/tesis.bib', e.leer('bib/tesis.bib') + nuevo('perez2021'));

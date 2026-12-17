@@ -58,10 +58,11 @@
   const cabeceras = () => ({ 'X-Token': TOKEN, 'X-Proyecto': PROYECTO });
 
   // Llamada a la API: nunca lanza; devuelve {ok, status, data}
-  // ms (opcional): tiempo máximo de espera
-  async function api(method, url, body, ms) {
-    const corte = ms ? new AbortController() : null;
+  // ms (opcional): tiempo máximo de espera; externa (opcional): AbortSignal para cancelar desde fuera
+  async function api(method, url, body, ms, externa) {
+    const corte = ms || externa ? new AbortController() : null;
     const reloj = ms ? setTimeout(() => corte.abort(), ms) : null;
+    if (externa) { if (externa.aborted) corte.abort(); else externa.addEventListener('abort', () => corte.abort(), { once: true }); }
     try {
       const r = await fetch(url, {
         method,
@@ -79,6 +80,7 @@
   }
 
   let msgTimer = null;
+  let bibPropio = 0;   // cuándo guardó el propio editor un .bib por última vez: ese cambio no es de otro programa
   function mensaje(txt, error) {
     const m = $('mensaje');
     m.textContent = txt || '';
@@ -781,6 +783,7 @@
     $('aviso-disco').hidden = true;
     if (cm.isClean(gen)) { marcarSucio(false); borrarBorrador(path); }
     if (!auto) mensaje('Guardado ' + path);
+    if (/\.bib$/i.test(path)) bibPropio = Date.now();
     refrescarCompletions();
     cargarArbol();
     programarTodos();
@@ -983,8 +986,9 @@
   /* ===================== 7. Autocompletado de comandos LaTeX ===================== */
   // La lógica vive en static/autocomplete.js (window.TesisAutocomplete)
   async function refrescarCompletions() {
+    const proy = PROYECTO;
     const r = await api('GET', '/api/completions');
-    if (r.ok) state.completions = r.data || {};
+    if (r.ok && proy === PROYECTO) state.completions = r.data || {};
   }
   // Un .bib que cambia fuera de la app (Zotero con Better BibTeX): se vigila su huella cada 10 s y al volver a la ventana.
   // El .bib abierto en el editor ya lo cubre el sondeo de cambios en disco (aviso, nunca sobrescribe).
@@ -992,15 +996,18 @@
   async function vigilarBib() {
     if (vigilandoBib || !PROYECTO || document.hidden || !$('inicio').hidden) return;
     vigilandoBib = true;
+    const proy = PROYECTO;   // si mientras se espera se cambia de proyecto, lo que llegue ya no vale
     try {
+      if (state.completions.bib_firma === undefined) { await refrescarCompletions(); return; }   // aún no hay huella con la que comparar
       const r = await api('GET', '/api/bib_firma', undefined, T_FICHERO);
       const antes = state.completions;
-      if (!r.ok || antes.bib_firma === undefined || r.data.firma === antes.bib_firma) return;
+      if (proy !== PROYECTO || !r.ok || antes.bib_firma === undefined || r.data.firma === antes.bib_firma) return;
       const previas = new Set(antes.cites || []);
+      const propio = Date.now() - bibPropio < 2000 || (!!state.savingP && /\.bib$/i.test(state.path || ''));   // lo guarda el propio editor ahora mismo: se recarga, pero sin avisar
       await refrescarCompletions();
-      if (state.completions === antes) return;   // no llegó: se reintenta en el próximo sondeo
+      if (proy !== PROYECTO || state.completions === antes) return;   // otro proyecto, o no llegó: se reintenta en el próximo sondeo
       const nuevas = (state.completions.cites || []).filter((c) => !previas.has(c)).length;
-      mensaje('Bibliografía actualizada' + (nuevas ? ': ' + nuevas + (nuevas === 1 ? ' referencia nueva' : ' referencias nuevas') : ''));
+      if (!propio) mensaje('Bibliografía actualizada' + (nuevas ? ': ' + nuevas + (nuevas === 1 ? ' referencia nueva' : ' referencias nuevas') : ''));
     } finally { vigilandoBib = false; }
   }
   setInterval(vigilarBib, 10000);
@@ -1924,6 +1931,7 @@
     const lista = el('div', { class: 'diag', role: 'list', 'aria-label': 'Comprobaciones del entorno' }, el('p', { class: 'ayuda', text: 'Comprobando…' }));
     const nota = el('p', { class: 'ayuda', role: 'status' });
     let informe = '';
+    const cancelar = new AbortController();   // al cerrar el diálogo no se sigue esperando
     const p = dialogo('Diagnóstico del entorno', el('div', null, lista, nota), [
       {
         texto: 'Copiar informe', valor: 'copiar',
@@ -1934,8 +1942,9 @@
         },
       },
       { texto: 'Cerrar', valor: null, cls: 'primario' },
-    ]);
-    const r = await api('GET', '/api/diagnostico', undefined, 60000);
+    ]).then((v) => { cancelar.abort(); return v; });
+    const r = await api('GET', '/api/diagnostico', undefined, 60000, cancelar.signal);
+    if (cancelar.signal.aborted) return;
     lista.textContent = '';
     if (!r.ok) lista.append(el('div', { class: 'caja-aviso', text: 'No se pudo hacer el diagnóstico: ' + errTxt(r) }));
     else {

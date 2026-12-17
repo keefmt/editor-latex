@@ -595,16 +595,29 @@ def ficheros_referenciables():
     return {"graficos": sorted(graficos, key=str.lower), "tex": sorted(tex, key=str.lower)}
 
 
-def bibs_proyecto():
-    """Los .bib que se ofrecen al citar: bib/tesis.bib en la tesis, todos los del proyecto en los demas."""
-    return [ROOT / "bib" / "tesis.bib"] if es_tesis() else [f for _, f in fuentes(".bib")]
+_bibs_cache = {"raiz": None, "t": 0.0, "lista": []}
+VIGENCIA_LISTA_BIB = 30   # s que se recuerda la lista de .bib de un proyecto que no es la tesis
 
 
-def bib_firma():
+def bibs_proyecto(fresco=True):
+    """Los .bib que se ofrecen al citar: bib/tesis.bib en la tesis, todos los del proyecto en los demas.
+    fresco=False reutiliza hasta 30 s la lista del recorrido anterior (un recorrido de todo el proyecto cada 10 s
+    es mucho); un recorrido fresco actualiza esa lista. Se descarta al cambiar de proyecto."""
+    if es_tesis():
+        return [ROOT / "bib" / "tesis.bib"]
+    c = _bibs_cache
+    if not fresco and c["raiz"] == ROOT and time.monotonic() - c["t"] < VIGENCIA_LISTA_BIB:
+        return c["lista"]
+    lista = [f for _, f in fuentes(".bib")]
+    c.update(raiz=ROOT, t=time.monotonic(), lista=lista)
+    return lista
+
+
+def bib_firma(fresco=False):
     """Huella barata de los .bib de api_completions (ruta, mtime_ns, tamano): cambia si otro programa (Zotero)
     los reescribe. -> cadena; vacia si no hay ninguno."""
     datos = []
-    for bib in bibs_proyecto():
+    for bib in bibs_proyecto(fresco):
         try:
             st = bib.stat()
         except OSError:
@@ -621,8 +634,8 @@ def api_bib_firma():
 def api_completions():
     cites, info = [], {}
     tesis = es_tesis()
-    firma = bib_firma()   # antes de leer: si el .bib cambia mientras se lee, la siguiente consulta lo vera
-    for bib in (b for b in bibs_proyecto() if b.is_file()):
+    firma = bib_firma(fresco=True)   # antes de leer: si el .bib cambia mientras se lee, la siguiente consulta lo vera
+    for bib in (b for b in bibs_proyecto(fresco=False) if b.is_file()):
         texto = decode(bib.read_bytes())
         info.update(describir_citas(texto))
         for tipo, clave in RE_ENTRADA.findall(texto):
@@ -1115,6 +1128,7 @@ def abrir_proyecto(carpeta, principal):
             if not _uso.wait_for(lambda: _en_uso == 0, 5):
                 raise ApiError(409, "Hay una operación en marcha en el proyecto abierto. Espera a que termine.")
             ROOT, PRINCIPAL, ABIERTO = carpeta, principal, True
+            _bibs_cache["raiz"] = None
     return {"ok": True, "id": ident(carpeta)}
 
 
@@ -1747,8 +1761,10 @@ def api_actualizar_estado():
 
 def api_diagnostico(cliente=""):
     """Diagnóstico del entorno. Funciona sin proyecto; si el que dice el navegador es el abierto, mira también el."""
-    abierto = ABIERTO and cliente == ident(ROOT)
-    return {"comprobaciones": diagnostico.diagnosticar(ROOT if abierto else None, PRINCIPAL)}
+    with _uso:   # el mismo candado con el que abrir_proyecto cambia de proyecto
+        raiz, principal, abierto = ROOT, PRINCIPAL, ABIERTO
+    abierto = abierto and cliente == ident(raiz)
+    return {"comprobaciones": diagnostico.diagnosticar_en_cache(raiz if abierto else None, principal)}
 
 
 def api_actualizar_aplicar():

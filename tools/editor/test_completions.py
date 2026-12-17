@@ -149,11 +149,31 @@ def test_bib_firma_cambia_si_el_bib_cambia_fuera(tmp_path, monkeypatch):
 def test_bib_firma_cambia_con_un_bib_nuevo_o_borrado(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "ROOT", tmp_path)               # proyecto simple: todos los .bib
     (tmp_path / "a.bib").write_text("@misc{a,}\n", encoding="utf-8")
-    uno = server.bib_firma()
+    uno = server.bib_firma(fresco=True)
     (tmp_path / "otro.bib").write_text("@misc{b,}\n", encoding="utf-8")
-    assert server.bib_firma() != uno                             # un .bib nuevo
+    assert server.bib_firma() == uno                             # la lista de .bib se recuerda 30 s: aún no lo ve
+    assert server.bib_firma(fresco=True) != uno                  # un .bib nuevo, con un recorrido completo
     (tmp_path / "otro.bib").unlink()
-    assert server.bib_firma() == uno
+    assert server.bib_firma(fresco=True) == uno
+
+
+def test_bib_firma_no_recorre_el_proyecto_cada_vez_y_olvida_al_cambiar_de_proyecto(tmp_path, monkeypatch):
+    a, b = tmp_path / "a", tmp_path / "b"
+    for d in (a, b):
+        d.mkdir()
+        (d / "x.bib").write_text("@misc{k,}\n", encoding="utf-8")
+    monkeypatch.setattr(server, "ROOT", a)
+    recorridos = []
+    real = server.fuentes
+    monkeypatch.setattr(server, "fuentes", lambda *e: recorridos.append(1) or real(*e))
+    for _ in range(3):
+        server.bib_firma()
+    assert len(recorridos) == 1
+    monkeypatch.setattr(server, "ROOT", b)                       # otro proyecto: lista nueva
+    server.bib_firma()
+    assert len(recorridos) == 2
+    (b / "x.bib").unlink()                                       # un .bib borrado se nota sin recorrer
+    assert server.bib_firma() == "" and len(recorridos) == 2
 
 
 def test_bib_firma_sin_bib(tmp_path, monkeypatch):

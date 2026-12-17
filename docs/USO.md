@@ -168,7 +168,7 @@ Comprueba, sin instalar ni cambiar nada:
 - **Git**: sin él no funcionan Actualizar ni Guardar versión (aviso).
 - Con un proyecto abierto: si se puede escribir en su carpeta `build`, si la última compilación falló por no encontrar el formato de LuaLaTeX, y si el documento pide pdfLaTeX o XeLaTeX (línea `% !TEX program = …`), que ese motor está instalado.
 
-Cada fila lleva un icono y la palabra Correcto, Aviso o Error, y, si algo falla, **Cómo arreglarlo** con el paso concreto o la orden exacta. **Copiar informe** deja en el portapapeles el resultado en texto, para enseñárselo a quien te ayude. El informe no incluye variables de entorno ni contraseñas.
+Cada fila lleva un icono y la palabra Correcto, Aviso o Error, y, si algo falla, **Cómo arreglarlo** con el paso concreto o la orden exacta. **Copiar informe** deja en el portapapeles el resultado en texto, para enseñárselo a quien te ayude. El informe no incluye variables de entorno ni contraseñas, y en las rutas tu carpeta personal sale como `~`. Si un programa no responde en 6 segundos, se detiene y se marca como aviso. El resultado se recuerda 5 segundos.
 
 Si una compilación falla porque no se encuentra un programa, el mensaje de error te remite a este diagnóstico.
 
