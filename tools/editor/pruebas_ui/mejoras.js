@@ -2,7 +2,7 @@
 'use strict';
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const { spawnSync } = require('child_process');
-const { dormir, MINITESIS, SIMPLE } = require('./arnes.js');
+const { dormir, MINITESIS, SIMPLE, hasta } = require('./arnes.js');
 const C1 = 'capitulos/01_huerto.tex', C2 = 'capitulos/02_riego.tex';
 
 const CON_FIGURA = { ...MINITESIS,
@@ -52,6 +52,63 @@ const ERRORES = [
 const RARO = 'Package raro Error: algo | raro. | l.9 \\raro';
 
 module.exports = [
+  ['pegar o arrastrar un PNG abre la importación con el archivo ya elegido, y pegar texto sigue igual', async (b, e) => {
+    const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    // Pega o suelta un fichero sobre el editor, como lo haría el portapapeles o el Explorador
+    const darFichero = (tipo, nombre, mime) => b.ev(`(()=>{const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(atob('${PNG}'),c=>c.charCodeAt(0))],${JSON.stringify(nombre)},{type:${JSON.stringify(mime)}}));
+      const ed=window.__editor.cm;ed.focus();
+      const ev=${JSON.stringify(tipo)}==='paste'?new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}):new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true});
+      (${JSON.stringify(tipo)}==='paste'?ed.getInputField():ed.getScrollerElement()).dispatchEvent(ev);return ev.defaultPrevented})()`);
+    const dialogo = () => b.ev("document.getElementById('modal-fondo').hidden?null:document.getElementById('modal-titulo').textContent");
+    const campos = () => b.ev("({n:document.getElementById('png-nombre').value,c:document.getElementById('png-carpeta').value,info:document.querySelector('#modal-cuerpo .ayuda').textContent,previa:!document.querySelector('.png-previa').hidden})");
+    await b.fichero(C1);
+    await b.alFinal();
+    const original = await b.texto();
+    // Pegar texto: no se mete nadie
+    await b.ev("(()=>{const dt=new DataTransfer();dt.setData('text/plain','texto pegado');window.__editor.cm.getInputField().dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));return 1})()");
+    await b.espera("window.__editor.cm.getValue().endsWith('texto pegado')", 'pegar el texto');
+    assert.equal(await dialogo(), null);
+    await b.ev('window.__editor.cm.undo();1');
+    assert.equal(await b.texto(), original);
+    // Un JPEG no se admite, y se dice
+    assert.equal(await darFichero('paste', 'foto.jpg', 'image/jpeg'), true);
+    await b.espera("/PNG/.test(document.getElementById('mensaje').textContent)", 'el aviso del JPEG');
+    assert.equal(await dialogo(), null);
+    // Pegar un PNG: diálogo con el archivo, la carpeta del capítulo y un nombre; al aceptar se inserta la figura con el cursor en el pie
+    assert.equal(await darFichero('paste', 'image.png', 'image/png'), true, 'el pegado no se ha frenado');
+    await b.espera("!document.getElementById('modal-fondo').hidden", 'el diálogo de importar');
+    assert.equal(await dialogo(), 'Importar PNG');
+    let c = await campos();
+    assert.ok(/^imagen_\d{8}_\d{6}$/.test(c.n) && c.c === 'cap01' && c.previa && /image\.png/.test(c.info), JSON.stringify(c));
+    const nombre = c.n;
+    await b.ev("(()=>{const i=document.getElementById('png-nombre');i.value='pegada';return 1})()");
+    await b.boton('Importar');
+    await b.espera("document.getElementById('modal-fondo').hidden", 'importar');
+    await hasta(() => fs.existsSync(e.ruta('figuras/cap01/pegada.png')), 'guardar el PNG');
+    await b.espera("window.__editor.cm.getValue().includes('cap01/pegada')", 'insertar la figura');
+    assert.notEqual(nombre, 'pegada');
+    const pos = await b.ev("(()=>{const c=window.__editor.cm,p=c.getCursor(),l=c.getLine(p.line);return {l,antes:l.slice(0,p.ch),despues:l.slice(p.ch)}})()");
+    assert.ok(pos.antes.endsWith('\\caption{') && pos.despues.startsWith('}'), JSON.stringify(pos));   // el cursor queda dentro del pie
+    assert.match(await b.texto(), /includegraphics\[width=\\linewidth\]\{figuras\/cap01\/pegada\}/);
+    assert.equal(await dialogo(), null, 'no debe haber un segundo diálogo');
+    await b.escribir('Mapa');
+    assert.ok((await b.texto()).includes('\\caption{Mapa}'));
+    // Soltar un PNG que ya existe: se pregunta antes de reemplazar y Cancelar no toca nada
+    assert.equal(await darFichero('drop', 'Mapa.png', 'image/png'), true);
+    await b.espera("!document.getElementById('modal-fondo').hidden", 'el diálogo al soltar');
+    c = await campos();
+    assert.equal(c.n, 'mapa');
+    await b.boton('Importar');
+    await b.espera("document.getElementById('modal-titulo').textContent==='El fichero ya existe'", 'preguntar antes de reemplazar');
+    await b.boton('Cancelar');
+    await b.espera("document.getElementById('modal-fondo').hidden", 'cancelar');
+    assert.equal(fs.readFileSync(e.ruta('figuras/cap01/mapa.png'), 'utf8'), 'x');
+    assert.equal((await b.texto()).split('includegraphics').length, 2, 'cancelar no inserta nada');
+    // Sin fichero abierto o de solo lectura no se hace nada
+    await b.ev("window.__editor.cm.setOption('readOnly',true);1");
+    assert.equal(await darFichero('paste', 'image.png', 'image/png'), false);
+    assert.equal(await dialogo(), null);
+  }, { ficheros: { ...MINITESIS, 'figuras/cap01/mapa.png': 'x' } }],
   ['la meta diaria se cambia en un diálogo de la app, con el error bajo el campo y Esc', async (b) => {
     await b.fichero(C1);
     const hoy = () => b.txt('estado-meta-txt');

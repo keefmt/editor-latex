@@ -3057,8 +3057,16 @@
     });
   }
 
-  async function dialogoPNG() {
+  // inicial: un archivo ya elegido (pegado o soltado en el editor). Entonces la figura se inserta sola al importar
+  async function dialogoPNG(inicial) {
     const prev = { carpeta: capDeFichero(state.path), nombre: '', file: null, url: null, b64: null };
+    if (inicial) {
+      const t = new Date(), n2 = (x) => String(x).padStart(2, '0');
+      prev.file = inicial; prev.url = URL.createObjectURL(inicial);
+      // las capturas del portapapeles se llaman todas «image.png»: se les da un nombre que no choque
+      prev.nombre = /^image\.png$/i.test(inicial.name) ? 'imagen_' + t.getFullYear() + n2(t.getMonth() + 1) + n2(t.getDate()) + '_' + n2(t.getHours()) + n2(t.getMinutes()) + n2(t.getSeconds())
+        : sanearNombrePng(inicial.name);
+    }
     let error = '';
     let resultado = null;
     try {
@@ -3132,6 +3140,11 @@
     }
     cargarRecursos();
     const d = resultado;
+    if (inicial) {
+      if (!state.path) mensaje('Abre un fichero primero para insertar el entorno.', true);
+      else insertarEnCursor(d.entorno);
+      return;
+    }
     const nota = el('p', { class: 'ayuda', text: 'Entorno propuesto. El \\caption{} queda vacío: lo escribes tú.' });
     const acc = await dialogo(d.sobrescrito ? 'PNG sobrescrito' : 'PNG importado',
       el('div', null, el('p', { text: d.fichero + ' (' + tamanoLegible(d.bytes) + ')' }), el('pre', { text: d.entorno }), nota),
@@ -3151,6 +3164,20 @@
       else insertarEnCursor(d.entorno);
     }
   }
+
+  // Pegar o soltar una imagen en el editor abre «Importar PNG» con ella ya elegida. Pegar texto, aunque lleve también una imagen
+  // (una celda de Excel), sigue siendo pegar texto
+  function alLlegarImagen(ed, e) {
+    const dt = e.clipboardData || e.dataTransfer;
+    if (!dt || cm.getOption('readOnly') || (e.clipboardData && dt.getData('text/plain'))) return;
+    const f = [...(dt.files || [])].find((x) => /^image\//.test(x.type) || /\.(png|jpe?g|gif|bmp|webp|svg)$/i.test(x.name));
+    if (!f) return;
+    e.preventDefault();
+    if (f.type !== 'image/png' && !/\.png$/i.test(f.name)) { mensaje('Solo se pueden importar imágenes PNG.', true); return; }
+    dialogoPNG(f);
+  }
+  cm.on('paste', alLlegarImagen);
+  cm.on('drop', alLlegarImagen);
 
   function iniciarNavegacion() {
     iniciarLTabs();
