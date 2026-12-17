@@ -553,6 +553,12 @@ def compilar(max_passes, only, sin_imagenes=False):
         log = read_log()
         r = parse_log(log)
         ok = fallos is None and pdf_completo(carpeta_aux() / f"{JOB}.pdf")
+        if ok:
+            try:
+                publicar_solo()
+            except OSError as e:   # el PDF nuevo existe pero el editor seguiria mostrando el anterior
+                ok, fallos = False, [{"fichero": "", "linea": 0, "mensaje":
+                                      f"El capítulo se compiló, pero no se pudo publicar el PDF en build/{JOB}.pdf: {e}"}]
         del_log = [] if ok or fallos else r["errores"]
         errores = (fallos or []) + del_log
         if not ok and not errores:
@@ -572,7 +578,6 @@ def compilar(max_passes, only, sin_imagenes=False):
             overfull=r["overfull"], paginas=r["paginas"] if ok else None)
         if ok:
             try:
-                publicar_solo()
                 guardar_bueno(status, only, sin_imagenes)
             except OSError as e:
                 status["avisos"].append(f"No se pudo actualizar {BUENO}.pdf: {e}")
