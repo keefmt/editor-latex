@@ -501,6 +501,35 @@ def test_solo_deja_la_carpeta_de_trabajo_como_estaba(doc, raiz):
     assert build.carpeta_aux() == raiz / "build"
 
 
+def test_si_no_se_puede_publicar_el_pdf_de_solo_no_queda_ok(doc, raiz, monkeypatch):
+    original = build.copiar
+    def copiar(origen, destino):
+        if destino.name == "main.pdf":
+            raise PermissionError("abierto en otro programa")
+        return original(origen, destino)
+    monkeypatch.setattr(build, "copiar", copiar)
+    s = build.build(4, only="capitulos/uno")
+    assert not s["ok"] and "publicar" in s["errores"][0]["mensaje"] and "main.pdf" in s["errores"][0]["mensaje"]
+
+
+def test_completa_interrumpida_vacia_solo_y_lo_avisa(doc, raiz, monkeypatch):
+    (raiz / "build" / ".en_curso").write_text("1")
+    (raiz / "build" / ".solo").mkdir(exist_ok=True)
+    (raiz / "build" / ".solo" / "main.aux").write_text("viejo")
+    visto = []
+    con_lualatex(monkeypatch, doc, lambda: visto.append((build.carpeta_aux() / "main.aux").exists()))
+    s = build.build(4, only="capitulos/uno")
+    assert visto[0] is False
+    assert any("interrump" in a for a in s["avisos"])
+
+
+def test_la_completa_limpia_no_borra_la_carpeta_de_solo(doc, raiz):
+    build.build(4, only="capitulos/uno")
+    assert (raiz / "build" / ".solo" / "main.aux").is_file()
+    doc.compilar(fresh=True)
+    assert (raiz / "build" / ".solo" / "main.aux").is_file()
+
+
 @pytest.mark.skipif(shutil.which("lualatex") is None, reason="hace falta LaTeX")
 def test_con_latex_de_verdad_solo_y_completa_se_alternan_y_el_salto_va_en_los_dos_sentidos(raiz, monkeypatch):
     real = build.run

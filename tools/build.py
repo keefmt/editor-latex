@@ -489,8 +489,12 @@ def sembrar_solo(turno):
     """Un solo capitulo parte de lo que dejo la ultima compilacion completa (con \\includeonly, LaTeX lee
     de los demas capitulos su .aux), pero escribe en su carpeta: build/ no se toca. Solo se copia lo que la
     completa ha escrito despues de la ultima copia. Si la completa quedo interrumpida, sus auxiliares no valen."""
-    if not turno.solo or turno.completa_sucia:
+    if not turno.solo:
         return
+    if turno.completa_sucia:   # no se parte de nada viejo ni de lo que quedo a medias
+        borrar_auxiliares()
+        return ["La compilación completa anterior quedó interrumpida: este capítulo se compila sin sus números y "
+                "referencias a los demás. Compila todo para recuperarlos."]
     destino = carpeta_aux()
     for p in BUILD.rglob("*"):
         rel = p.relative_to(BUILD)
@@ -528,12 +532,12 @@ def build(max_passes, only=None, fresh=False, sin_imagenes=False):
         if fresh or turno.sucio:
             borrar_auxiliares()
         viejos = leer_aux() != ""
-        sembrar_solo(turno)
-        status = compilar(max_passes, only, sin_imagenes)
+        avisos = sembrar_solo(turno) or []
+        status = compilar(max_passes, only, sin_imagenes, avisos)
         if status.pop("por_auxiliares", False) and viejos:   # restos de la version anterior: una vez mas, desde cero
             borrar_auxiliares()
-            sembrar_solo(turno)
-            status = compilar(max_passes, only, sin_imagenes)
+            avisos = sembrar_solo(turno) or []
+            status = compilar(max_passes, only, sin_imagenes, avisos)
             status.pop("por_auxiliares", None)
         return status
     finally:
@@ -541,12 +545,12 @@ def build(max_passes, only=None, fresh=False, sin_imagenes=False):
         _modo["solo"] = False
 
 
-def compilar(max_passes, only, sin_imagenes=False):
+def compilar(max_passes, only, sin_imagenes=False, avisos_previos=()):
     t0 = time.time()
     status = {"ok": False, "timestamp": datetime.now().isoformat(timespec="seconds"),
               "segundos": 0, "paginas": None, "errores": [], "avisos": [],
               "citas_indefinidas": [], "refs_indefinidas": [], "overfull": 0}
-    extra = []  # avisos de herramientas auxiliares
+    extra = list(avisos_previos)  # avisos de herramientas auxiliares
 
     def finish(fallos=None):
         """fallos: None si todo fue bien; si no, errores propios (lista vacia = buscarlos en el log)."""
