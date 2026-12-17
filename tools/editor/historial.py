@@ -24,10 +24,12 @@ def segundos(copia):
     return time.mktime(time.strptime(copia.name[:15], "%Y%m%d-%H%M%S"))
 
 
-def copiar(base, rel, data, forzar=False, ahora=None, cada=CADA, recientes=RECIENTES):
+def copiar(base, rel, data, forzar=False, ahora=None, cada=None, recientes=None):
     """Guarda data si han pasado cada s desde la ultima copia (o forzar) y no es igual. -> si copio.
     Conserva siempre las ultimas recientes copias; de las anteriores, la ultima de cada dia."""
     ahora = time.time() if ahora is None else ahora
+    cada = CADA if cada is None else cada
+    recientes = RECIENTES if recientes is None else recientes
     prev = copias(base, rel)
     if prev and (prev[-1].read_bytes() == data or not forzar and 0 <= ahora - segundos(prev[-1]) < cada):
         return False
