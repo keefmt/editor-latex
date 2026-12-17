@@ -26,6 +26,7 @@ def test_los_valores_por_defecto_son_los_de_antes(monkeypatch):
     d = ajustes.por_defecto()
     assert d["tema"] == "sistema" and d["letra"] == 14 and d["ancho"] == "90"
     assert d["ajuste_linea"] is True and d["tabulador"] == 4 and d["sangria"] == 2 and d["corrector"] is True
+    assert d["eq_previa"] is True
     assert d["autoguardado"] is True and d["autoguardado_espera"] == 2.5
     assert d["compilacion_max"] == build._tiempo_maximo() == 300 and d["sumatra"] == ""
     assert d["historial_cada"] == historial.CADA and d["historial_copias"] == historial.RECIENTES

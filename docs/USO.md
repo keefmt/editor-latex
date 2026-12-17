@@ -55,7 +55,7 @@ Con el cursor dentro de una fórmula de un fichero `.tex`, un globo bajo la lín
 - Entiende las macros simples del proyecto que estén en los ficheros abiertos en el editor: `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareMathOperator` y `\def` sin parámetros (no las que llevan un argumento opcional por defecto). Si la macro está en un fichero que no tienes abierto, ábrelo una vez.
 - siunitx, de forma aproximada: `\qty`, `\SI`, `\num`, `\unit`, `\si` y `\ang`, y unidades y prefijos habituales (`\meter`, `\gram`, `\second`, `\kilo`, `\milli`, `\per`, `\squared`…). Lo que no conoce lo deja tal cual.
 - **Límites.** KaTeX no es LaTeX: no carga paquetes ni conoce todas las órdenes. Si no puede dibujar la fórmula, el globo lo dice con el mensaje de KaTeX; eso no significa que falle al compilar. La compilación y el PDF son la referencia.
-- **Desactivar.** Ctrl+K, «Vista previa de ecuaciones: activar/desactivar». Se recuerda en el navegador (`editor_eq_previa`) y está activada por defecto. KaTeX (MIT) va incluido en `tools\editor\static\vendor\katex` y solo se carga la primera vez que se necesita.
+- **Desactivar.** Ctrl+K, «Vista previa de ecuaciones: activar/desactivar». También en [Ajustes](#ajustes) → Editor. Se recuerda tras cerrar la aplicación y está activada por defecto. KaTeX (MIT) va incluido en `tools\editor\static\vendor\katex` y solo se carga la primera vez que se necesita.
 
 ## Aspecto
 
@@ -179,6 +179,7 @@ Reúne en un solo sitio lo que se puede cambiar sin tocar código. Se abre desde
 | Ajuste de línea | Partir las líneas largas en vez de desplazarse a la derecha | Activado |
 | Ancho del tabulador y sangría | Cuántos espacios ocupa un tabulador y cuántos añade la sangría automática | 4 y 2 |
 | Corrector ortográfico | El corrector del navegador dentro del editor | Activado |
+| Vista previa de ecuaciones | El globo con la ecuación dibujada al poner el cursor dentro (KaTeX) | Activada |
 | Autoguardado y su espera | Guardar solo tras dejar de escribir; si lo apagas, guarda con Ctrl+S (el texto sigue a salvo como borrador) | Activado, 2,5 s |
 | Tiempo máximo de compilación | Cuánto puede durar cada paso (LuaLaTeX, Biber, glosarios) antes de detenerse | 300 s |
 | Ruta de SumatraPDF | El visor externo del menú de compilación; vacío es el que trae la aplicación. Debe ser un `.exe` de este equipo, no de una carpeta de red | Vacío |

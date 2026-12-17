@@ -92,7 +92,7 @@
   const errTxt = (r) => (r.data && r.data.error) || ('Error HTTP ' + r.status);
 
   // Ajustes (pantalla Ajustes, guardados por el servidor en config.json). Sin nada guardado, estos: los de siempre
-  const AJ = { tema: 'sistema', letra: 14, ancho: '90', ajuste_linea: true, tabulador: 4, sangria: 2, corrector: true,
+  const AJ = { tema: 'sistema', letra: 14, ancho: '90', ajuste_linea: true, tabulador: 4, sangria: 2, corrector: true, eq_previa: true,
     autoguardado: true, autoguardado_espera: 2.5, compilacion_max: 300, sumatra: '', historial_cada: 600, historial_copias: 100, bib_cada: 10 };
 
   /* ===================== 2. Estado global ===================== */
@@ -2864,6 +2864,8 @@
     cm.setOption('tabSize', AJ.tabulador);
     cm.setOption('indentUnit', AJ.sangria);
     cm.setOption('spellcheck', AJ.corrector);
+    lsSet('editor_eq_previa', AJ.eq_previa ? '1' : '0');   // copia para el arranque
+    if (EQ.activa !== AJ.eq_previa) { EQ.activa = AJ.eq_previa; if (EQ.activa) { olvidarFalloEq(); programarEq(); } else ocultarEq(); }
     if (!AJ.autoguardado) clearTimeout(autoTimer);
     programarBib();
   }
@@ -2877,6 +2879,7 @@
     if (!g.has('tema') && (t === 'claro' || t === 'oscuro')) migrar.tema = t;
     if (!g.has('letra') && /^\d{2}$/.test(l) && +l >= LETRA.min && +l <= LETRA.max && +l !== d.valores.letra) migrar.letra = +l;
     if (!g.has('ancho') && ['80', '100', 'completo'].includes(a)) migrar.ancho = a;
+    if (!g.has('eq_previa') && lsGet('editor_eq_previa') === '0') migrar.eq_previa = false;
     if (Object.keys(migrar).length) {
       const m = await api('POST', '/api/ajustes', { ajustes: migrar });
       if (m.ok) d = m.data;
@@ -2886,7 +2889,7 @@
 
   const SECCIONES_AJ = [
     ['Apariencia', ['tema', 'letra', 'ancho']],
-    ['Editor', ['ajuste_linea', 'tabulador', 'sangria', 'corrector']],
+    ['Editor', ['ajuste_linea', 'tabulador', 'sangria', 'corrector', 'eq_previa']],
     ['Guardado', ['autoguardado', 'autoguardado_espera']],
     ['Compilación', ['compilacion_max', 'sumatra']],
     ['Copias automáticas de cada fichero (Historial)', ['historial_cada', 'historial_copias']],
@@ -3380,7 +3383,9 @@
   function programarEq() { clearTimeout(EQ.timer); EQ.timer = setTimeout(actualizarEq, 150); }
   function alternarEq() {
     EQ.activa = !EQ.activa;
+    AJ.eq_previa = EQ.activa;
     lsSet('editor_eq_previa', EQ.activa ? '1' : '0');
+    guardarAjustes({ eq_previa: EQ.activa });
     if (EQ.activa) { olvidarFalloEq(); programarEq(); } else ocultarEq();
     mensaje('Vista previa de ecuaciones ' + (EQ.activa ? 'activada' : 'desactivada'));
   }

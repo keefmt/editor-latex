@@ -837,10 +837,13 @@ module.exports = [
     await b.espera(globo + "&&document.querySelector('.eq-globo').textContent.includes('Ecuación demasiado larga para la vista previa')", 'el límite de tamaño');
     await paleta(b, 'Vista previa de ecuaciones');
     await b.espera("document.querySelector('.eq-globo').hidden&&localStorage.getItem('editor_eq_previa')==='0'", 'apagada y guardada');
+    const ajEq = () => (JSON.parse(fs.readFileSync(path.join(e.tools, 'editor', 'config.json'), 'utf8')).ajustes || {}).eq_previa;
+    await hasta(() => ajEq() === false, 'apagada también en Ajustes (config.json)');
     await mover(2, 2);
     await dormir(500);
     assert.ok(await b.ev("document.querySelector('.eq-globo').hidden"), 'apagada: no aparece');
     await paleta(b, 'Vista previa de ecuaciones');
     await b.espera("localStorage.getItem('editor_eq_previa')==='1'", 'encendida otra vez');
+    await hasta(() => ajEq() === undefined, 'encendida: vuelve al valor por defecto y no se guarda');
   }],
 ];
