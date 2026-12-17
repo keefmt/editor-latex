@@ -160,3 +160,27 @@ def test_definicion_que_no_existe(raiz, tipo, clave, codigo):
     with pytest.raises(server.ApiError) as e:
         ir(tipo, clave)
     assert e.value.code == codigo
+
+
+def test_arbol_muestra_main_y_preambulo_en_estructura_sin_contar_palabras(raiz):
+    (raiz / "config").mkdir()
+    (raiz / "main.tex").write_text("\\documentclass{book}\n\\usepackage{graphicx}\n", encoding="utf-8")
+    (raiz / "config" / "preambulo.tex").write_text("\\usepackage{booktabs} \\todo{x}\n", encoding="utf-8")
+    (raiz / "config" / "macros.tex").write_text("\\newcommand{\\a}{b}\n", encoding="utf-8")
+    (raiz / "config" / "metadata.tex").write_text("\\title{T}\n", encoding="utf-8")
+    por = {f["path"]: f for f in server.api_tree()["files"]}
+    est = ["main.tex", "config/preambulo.tex", "config/macros.tex"]
+    assert [p for p, f in por.items() if f["grupo"] == "estructura"] == est
+    assert all(por[p]["words"] is None and por[p]["todos"] is None and not por[p]["renombrable"] for p in est)
+    assert por["config/metadata.tex"]["grupo"] == "config" and por["capitulos/01_intro.tex"]["words"] > 0
+    assert len(por) == len(server.api_tree()["files"])   # ninguno repetido
+    assert server.api_wordcount()["ficheros"] == 2   # main, preambulo y macros no suman palabras
+
+
+def test_se_puede_guardar_el_preambulo_desde_el_arbol(raiz):
+    (raiz / "config").mkdir()
+    f = raiz / "config" / "preambulo.tex"
+    f.write_text("\\usepackage{a}\n", encoding="utf-8")
+    h = server.api_file_get({"path": ["config/preambulo.tex"]})["hash"]
+    server.api_file_post({"path": "config/preambulo.tex", "text": "\\usepackage{a}\n\\usepackage{b}\n", "base_hash": h})
+    assert "usepackage{b}" in f.read_text(encoding="utf-8")

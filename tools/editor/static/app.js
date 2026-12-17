@@ -905,7 +905,8 @@
     cont.textContent = '';
     for (const [g, files] of grupos) {
       const det = el('details', { 'data-grupo': g });
-      if (abiertos.has(g) || !conocidos.has(g)) det.open = true;
+      // «estructura» (main.tex y el preámbulo) empieza plegada, salvo que el fichero abierto sea de ella
+      if (g === 'estructura' ? abiertos.has(g) || (!conocidos.has(g) && files.some((f) => f.path === state.path)) : abiertos.has(g) || !conocidos.has(g)) det.open = true;
       det.append(el('summary', { text: g }));
       for (const f of files) {
         const cuentas = el('span', { class: 'cuentas' });

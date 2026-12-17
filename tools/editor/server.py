@@ -354,6 +354,11 @@ def fuentes(*exts):
     return sorted(res, key=lambda x: (x[0].count("/") > 0, x[0].lower()))
 
 
+# main.tex y el preambulo: se pueden editar pero no cuentan palabras ni se renombran
+GRUPO_ESTRUCTURA = "estructura"
+ESTRUCTURA = tuple((GRUPO_ESTRUCTURA, rel) for rel in ("main.tex", "config/preambulo.tex", "config/macros.tex"))
+
+
 def lista_ficheros():
     if not es_tesis():
         return [(rel.rpartition("/")[0] or "documento", f) for rel, f in fuentes(".tex", ".bib")]
@@ -363,7 +368,7 @@ def lista_ficheros():
         if d.is_dir():
             res += [(grupo, f) for f in sorted(d.glob("*.tex"))]
     for grupo, rel in (("config", "config/metadata.tex"), ("bib", "bib/tesis.bib"),
-                       ("glosario", "glosario/siglas.tex")):
+                       ("glosario", "glosario/siglas.tex")) + ESTRUCTURA:
         f = ROOT / rel
         if f.is_file():
             res.append((grupo, f))
@@ -374,7 +379,7 @@ def api_tree():
     files = []
     for grupo, f in lista_ficheros():
         words = todos = None
-        if f.suffix == ".tex":
+        if f.suffix == ".tex" and grupo != GRUPO_ESTRUCTURA:
             try:
                 words, todos = contar(decode(f.read_bytes()))
             except OSError:

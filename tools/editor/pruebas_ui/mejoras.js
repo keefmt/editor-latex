@@ -563,6 +563,22 @@ module.exports = [
     await b.tecla('Enter');
     await b.espera("window.__editor.cm.getValue().includes('\\\\input{tablas/datos}')", 'insertar el fichero');
   }, { ficheros: { ...MINITESIS, 'figuras/cap01/mapa.png': 'x', 'tablas/datos.tex': 'a\n' } }],
+  ['n.º 14: main.tex y el preámbulo salen en «estructura», plegada, se abren, se guardan y no cuentan palabras', async (b, e) => {
+    const grupos = () => b.ev("[...document.querySelectorAll('#arbol details')].map(d=>d.dataset.grupo+':'+(d.open?1:0))");
+    assert.deepEqual(await grupos(), ['capitulos:1', 'apendices:1', 'bib:1', 'glosario:1', 'estructura:0']);
+    assert.equal(await b.ev("document.querySelector('.item-fichero[data-path=\"main.tex\"]').closest('details').open"), false, 'plegada al empezar');
+    await b.ev("document.querySelector('#arbol details[data-grupo=estructura] summary').click();1");
+    await b.fichero('config/preambulo.tex');
+    assert.equal(await b.ev("document.querySelector('.item-fichero[data-path=\"config/preambulo.tex\"] .cuentas').textContent"), '');
+    assert.equal(await b.ev("document.querySelector('.item-fichero[data-path=\"config/preambulo.tex\"] .renombrar')"), null);
+    await b.alFinal(); await b.escribir('\n\\usepackage{siunitx}');
+    await b.guardado();
+    assert.match(e.leer('config/preambulo.tex'), /\\usepackage\{siunitx\}/);
+    // tras repintar el árbol sigue abierta y los capítulos siguen igual
+    await b.fichero(C2);
+    assert.deepEqual(await grupos(), ['capitulos:1', 'apendices:1', 'bib:1', 'glosario:1', 'estructura:1']);
+    assert.match(await b.ev("document.querySelector('.item-fichero[data-path=\"capitulos/02_riego.tex\"] .cuentas').textContent"), /pal/);
+  }, { ficheros: { ...MINITESIS, 'config/preambulo.tex': '\\usepackage{booktabs}\n' } }],
   ['Buscar enseña la palabra aunque esté al final de un párrafo largo', async (b) => {
     for (const [q, re] of [['calabaza', false], ['calaba.a', true]]) {
       await b.ev(`document.getElementById('ltab-buscar').click();document.getElementById('buscar-q').value='${q}';document.getElementById('buscar-re').checked=${re};document.getElementById('form-buscar').requestSubmit();1`);
