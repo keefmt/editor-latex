@@ -89,6 +89,8 @@ MiKTeX incluye también `bibtex`, `makeglossaries-lite`, `synctex` y `pdftocairo
 git clone https://github.com/keefmt/editor-latex.git
 ```
 
+Si quieres una ruta fija, indícala al final: `git clone https://github.com/keefmt/editor-latex.git C:\LaTeX\editor-latex`. El repositorio es privado: Git pedirá iniciar sesión en GitHub la primera vez. Después, `instalar.cmd` y `abrir.cmd` funcionan igual que con el ZIP, y `git pull` actualiza.
+
 Sin Git, descarga el ZIP desde GitHub (botón **Code**, opción **Download ZIP**) y descomprímelo.
 
 Elige bien la carpeta: los proyectos nuevos se crean en una carpeta `proyectos` situada **junto a** `editor-latex`, no dentro. Si clonas en `C:\LaTeX\editor-latex`, los proyectos irán a `C:\LaTeX\proyectos`.

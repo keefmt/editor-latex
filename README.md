@@ -20,6 +20,22 @@ Solo para Windows. Un instalador guiado revisa el equipo, explica para qué sirv
 git clone https://github.com/keefmt/editor-latex.git
 ```
 
+Flujo completo con Git, en PowerShell (necesitas [Git](https://git-scm.com/download/win) y haber iniciado sesión en GitHub; Python lo instala el paso 2):
+
+```powershell
+git clone https://github.com/keefmt/editor-latex.git C:\LaTeX\editor-latex
+```
+
+```powershell
+C:\LaTeX\editor-latex\instalar.cmd
+```
+
+```powershell
+C:\LaTeX\editor-latex\abrir.cmd
+```
+
+Para actualizar más adelante, con la aplicación cerrada: `git -C C:\LaTeX\editor-latex pull`. Con `git clone` el fichero no lleva la marca de descarga de internet, así que Windows no muestra avisos de SmartScreen.
+
 Si no tienes Git, pulsa **Code** y **Download ZIP** en esta página. Antes de extraerlo, haz clic derecho en el ZIP, **Propiedades**, marca **Desbloquear** (si aparece) y **Aceptar**; después, clic derecho y **Extraer todo**. No ejecutes nada desde dentro del ZIP. La carpeta resultante se llama `editor-latex-main`, no `editor-latex`. Mejor en una ruta corta, como `C:\LaTeX`. El repositorio es privado: necesitas una cuenta de GitHub con acceso.
 
 **2. Ejecuta el instalador.** Haz doble clic en `instalar.cmd`, dentro de la carpeta descargada (`editor-latex` con Git, `editor-latex-main` con el ZIP), o escribe, según el caso:
