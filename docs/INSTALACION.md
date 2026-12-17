@@ -40,17 +40,32 @@ Descarga la aplicación (paso 3) y ejecuta en su carpeta:
 
 Revisa el equipo y pregunta antes de instalar cada programa. Con `-Comprobar` solo revisa. `instalar.cmd` permite ejecutar `instalar.ps1` únicamente en esa ventana; no cambia la configuración de PowerShell.
 
+Con el ZIP de GitHub, la carpeta se llama `editor-latex-main`; sustituye `editor-latex` por ese nombre en las órdenes de esta guía.
+
 Si Windows muestra un aviso de seguridad al abrirlo, es porque el fichero se ha descargado de internet. Comprueba que procede de este repositorio antes de continuar.
+
+No hace falta ser administrador. El instalador deja un registro en `instalar.log`, junto a él. Si algo falla, ese fichero explica en qué paso.
+
+Códigos de salida de `instalar.cmd`, por si lo lanzas desde otro programa:
+
+| Código | Significado |
+|---|---|
+| 0 | Todo bien |
+| 10 | Falta Python o MiKTeX |
+| 11 | El documento de prueba no compila |
+| 12 | El equipo o la carpeta no sirven (carpeta incompleta, PowerShell restringido por la organización) |
 
 ## Instalación manual
 
 ### 1. Python
 
-Instálalo desde python.org con el lanzador `py`, que es la opción habitual del instalador. Compruébalo en PowerShell:
+Instálalo desde python.org (versión 3.9 o posterior; la probada es la 3.13) y marca «Add python.exe to PATH». Compruébalo en PowerShell, en una ventana nueva:
 
 ```powershell
 py --version
 ```
+
+Si `py` no existe pero `python --version` da una versión, también vale: `abrir.cmd` prueba `py`, `python` y las carpetas habituales de Python. El «python» que solo abre la tienda de Microsoft no cuenta.
 
 ### 2. MiKTeX
 
@@ -138,10 +153,60 @@ Después vuelve a arrancarla. Si ya tenías la página abierta, recárgala con C
 
 ## Problemas frecuentes
 
+Antes de nada, abre `instalar.log` (junto a `instalar.cmd`): dice en qué paso falló. Si pides ayuda, envíalo.
+
+### Al descargar y arrancar el instalador
+
 | Síntoma | Causa y solución |
 |---|---|
-| El instalador no encuentra un programa recién instalado | Cierra la ventana y repite el instalador |
-| El instalador dice que no hay `winget` | Instala los programas a mano con los enlaces de [Requisitos](#requisitos) |
+| GitHub dice «404» o no deja clonar | El repositorio es privado: hace falta una cuenta de GitHub con acceso concedido por el propietario |
+| «No se reconoce `.\editor-latex\instalar.cmd`» | Con el ZIP la carpeta se llama `editor-latex-main`. Entra en ella y haz doble clic en `instalar.cmd` |
+| «Falta tools\build.py» o el instalador se cierra enseguida | Has ejecutado el ZIP sin extraerlo. Clic derecho en el ZIP, **Extraer todo**, y repite desde la carpeta extraída |
+| Windows avisa «protegió su PC» (SmartScreen) o «no se puede verificar el editor» | Es normal en ficheros bajados de internet. Pulsa **Más información** y **Ejecutar de todas formas** si confías en el origen. Para evitarlo: Propiedades del ZIP, **Desbloquear**, antes de extraer |
+| «La ejecución de scripts está deshabilitada» o «no está firmado digitalmente» | Una directiva de tu organización restringe PowerShell. El instalador no la cambia: instala a mano con esta guía, o pide ayuda a quien administra el equipo. Si es un ZIP, prueba antes a **Desbloquear** el ZIP y volver a extraerlo |
+| PowerShell en «modo restringido» | Igual que el anterior: instalación manual |
+| La ventana se cierra sola | Abre `instalar.cmd` con doble clic desde la carpeta extraída, o ejecútalo desde PowerShell para ver el mensaje |
+| Salen símbolos raros en lugar de acentos | Solo afecta a la pantalla. El registro `instalar.log` está en UTF-8 |
+
+### Carpeta y equipo
+
+| Síntoma | Causa y solución |
+|---|---|
+| Aviso por ruta larga, con acentos, ñ o espacios | Funciona, pero si algo falla usa una ruta corta y sencilla, como `C:\LaTeX\editor-latex` |
+| Aviso de OneDrive | La sincronización puede bloquear ficheros mientras compilas. Mueve la carpeta fuera de OneDrive |
+| Aviso de unidad de red | Funciona mal (lenta, Git protesta por el propietario). Copia la carpeta a `C:\` |
+| Equipo con Windows ARM64 | Python y MiKTeX funcionan por emulación x64. Sin verificar |
+| Cuenta sin administrador | No hace falta: Python y MiKTeX se instalan para tu usuario. Solo Git puede pedir permiso de administrador; es opcional |
+
+### Instalación de programas
+
+| Síntoma | Causa y solución |
+|---|---|
+| El instalador dice que no hay `winget` | Windows 10 antiguo o «Instalador de aplicación» sin actualizar. Actualízalo en Microsoft Store (o https://aka.ms/getwinget), o instala los programas a mano: el instalador muestra los pasos exactos |
+| `winget` se queda esperando | Ya se le pasan los acuerdos de origen y de paquete. Si aun así no avanza, ciérralo, ejecuta `winget source update` y repite |
+| `winget` falla con un código de error | Sin conexión o detrás de un proxy, o sin permiso. Instala a mano con los enlaces de [Requisitos](#requisitos) |
+| El instalador no encuentra un programa recién instalado | Cierra la ventana y repite el instalador. Lo normal es que ya lo encuentre: relee el `PATH` |
+| «Python no encontrado», pero está instalado | Puede ser el Python de la Microsoft Store o Anaconda sin `py`. Con `python --version` en una ventana nueva debe dar 3.9 o más. Si dice que abre la tienda, es el atajo falso de Windows: instala desde python.org |
+| `openpyxl` no se instala | Es opcional. Sin conexión o proxy no se puede descargar. Los `.csv` funcionan sin él |
+| MiKTeX: «major issue: So far, you have not checked for MiKTeX updates» | Es un aviso, no un error. Desaparece al buscar actualizaciones en MiKTeX Console |
+| MiKTeX se queda pidiendo confirmación | Activa la instalación de paquetes «sin preguntar» (el instalador lo ofrece) |
+| La primera compilación parece colgada (varios minutos) | MiKTeX genera el formato de LuaLaTeX y descarga paquetes. Espera. Para hacerlo antes, en PowerShell: `miktex formats build lualatex` |
+| MiKTeX no descarga paquetes | Proxy o cortafuegos de la red. Configura el proxy en MiKTeX Console, **Settings** |
+| `latexmk` no está disponible | No importa: la aplicación no lo usa |
+| Git: «Guardar versión» falla | Falta el nombre y el correo (el instalador los pide). Si Git no está instalado, esa función no está disponible |
+
+### Al abrir la aplicación
+
+| Síntoma | Causa y solución |
+|---|---|
+| «No se encuentra Python» al abrir | Ejecuta `instalar.cmd`. `abrir.cmd` prueba `py`, `python` y las carpetas habituales de Python |
+| El navegador no se abre | Copia en él la dirección `http://127.0.0.1:…` que aparece en la ventana negra |
+| El antivirus bloquea Python o la aplicación | Permite `python.exe` y la carpeta de la aplicación. La aplicación solo escucha en tu propio equipo (127.0.0.1), así que el cortafuegos de Windows no debería preguntar |
+
+### Al usar la aplicación
+
+| Síntoma | Causa y solución |
+|---|---|
 | «No se encuentra el ejecutable: lualatex» | MiKTeX no está instalado o no está en el `PATH`. Cierra PowerShell, ábrelo de nuevo y prueba `lualatex --version` |
 | «No se pudo abrir el puerto 8765» | La aplicación ya está abierta en otra ventana, o el puerto está ocupado. Usa `--port 8770` |
 | «token no válido» | La página es de un arranque anterior. Usa la dirección que aparece en PowerShell, que cambia cada vez |

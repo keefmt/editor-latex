@@ -20,13 +20,19 @@ Solo para Windows. Un instalador guiado revisa el equipo, explica para qué sirv
 git clone https://github.com/keefmt/editor-latex.git
 ```
 
-Si no tienes Git, pulsa **Code** y **Download ZIP** en esta página, y descomprime el fichero. El repositorio es privado: necesitas una cuenta de GitHub con acceso.
+Si no tienes Git, pulsa **Code** y **Download ZIP** en esta página. Antes de extraerlo, haz clic derecho en el ZIP, **Propiedades**, marca **Desbloquear** (si aparece) y **Aceptar**; después, clic derecho y **Extraer todo**. No ejecutes nada desde dentro del ZIP. La carpeta resultante se llama `editor-latex-main`, no `editor-latex`. Mejor en una ruta corta, como `C:\LaTeX`. El repositorio es privado: necesitas una cuenta de GitHub con acceso.
 
-**2. Ejecuta el instalador.** Haz doble clic en `instalar.cmd`, dentro de la carpeta `editor-latex`, o escribe:
+**2. Ejecuta el instalador.** Haz doble clic en `instalar.cmd`, dentro de la carpeta descargada (`editor-latex` con Git, `editor-latex-main` con el ZIP), o escribe, según el caso:
 
 ```powershell
 .\editor-latex\instalar.cmd
 ```
+
+```powershell
+.\editor-latex-main\instalar.cmd
+```
+
+El instalador deja un registro en `instalar.log`, dentro de esa carpeta. Si algo falla, envía ese fichero a quien te ayude.
 
 **3. Abre la aplicación** con un doble clic en `abrir.cmd`. Deja abierta la ventana negra mientras trabajas; para cerrar la aplicación, pulsa Ctrl+C en ella.
 
@@ -50,6 +56,8 @@ Para revisar el equipo sin instalar ni cambiar nada:
 ```powershell
 .\editor-latex\instalar.cmd -Comprobar
 ```
+
+(Con el ZIP, cambia `editor-latex` por `editor-latex-main`.)
 
 Si prefieres instalarlo a mano o algo falla, consulta la [guía de instalación](docs/INSTALACION.md).
 
