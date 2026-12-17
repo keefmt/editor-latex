@@ -35,6 +35,7 @@ STATIC = HERE / "static"
 # Sin depender del registro de Windows: un módulo con otro tipo no se ejecuta
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/javascript", ".mjs")
+mimetypes.add_type("font/woff2", ".woff2")   # las fuentes de KaTeX
 if str(TOOLS) not in sys.path:
     sys.path.append(str(TOOLS))
 from build import copiar, pdf_completo  # noqa: E402

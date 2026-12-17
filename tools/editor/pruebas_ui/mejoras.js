@@ -791,4 +791,53 @@ module.exports = [
     } finally { fs.rmSync(f, { force: true }); }
     await b.clic('#btn-todos-refrescar');
   }],
+  ['Ecuaciones: el globo con KaTeX sale con el cursor dentro de las matemáticas (fracción, align con \\qty), no cuesta nada antes y se oculta al salir y con Esc', async (b, e) => {
+    await b.fichero(C1);
+    const mover = (l, c) => b.ev(`(()=>{const x=window.__editor.cm;x.focus();x.setCursor(${l},${c});return 1})()`);
+    const globo = "document.querySelector('.eq-globo')&&!document.querySelector('.eq-globo').hidden";
+    await b.ev("(()=>{window.__editor.cm.setValue('Texto $\\\\frac{a}{b}$ fin.\\n\\n\\\\begin{align}\\n  x &= \\\\qty{3}{\\\\meter} \\\\label{e:x}\\n\\\\end{align}\\n\\nFuera de toda fórmula.\\n');return 1})()");
+    await mover(6, 3);
+    await dormir(400);
+    assert.ok(await b.ev("typeof window.katex==='undefined'&&!document.querySelector('link[href*=katex]')&&!document.querySelector('.eq-globo')"), 'KaTeX no se carga mientras no haga falta');
+    await mover(0, 10);
+    await b.espera(globo + "&&!!document.querySelector('.eq-globo .katex .mfrac')", 'la fracción dibujada');
+    assert.ok(await b.ev("!!document.querySelector('link[href*=\"vendor/katex/katex.min.css\"]')"), 'se cargó el CSS al hacer falta');
+    await mover(3, 8);
+    await b.espera(globo + "&&!document.querySelector('.eq-globo.error')&&document.querySelector('.eq-globo .katex-display')&&document.querySelector('.eq-globo').textContent.includes('3')", 'align con \\qty{3}{\\meter}');
+    assert.ok(!(await b.ev("document.querySelector('.eq-globo').textContent")).includes('e:x'), 'el \\label no se dibuja');
+    await mover(6, 3);
+    await b.espera("document.querySelector('.eq-globo').hidden", 'ocultar al salir de las matemáticas');
+    await mover(0, 10);
+    await b.espera(globo, 'volver a mostrar');
+    await b.tecla('Escape');
+    await b.espera("document.querySelector('.eq-globo').hidden", 'ocultar con Esc');
+    await mover(0, 11);
+    await dormir(400);
+    assert.ok(await b.ev("document.querySelector('.eq-globo').hidden"), 'tras Esc no vuelve dentro de las mismas matemáticas');
+    // al cambiar de fichero se oculta
+    await mover(3, 8);
+    await mover(3, 9);
+    await b.espera(globo, 'otra vez dentro de align');
+    await b.fichero(C2);
+    await b.espera("document.querySelector('.eq-globo').hidden", 'ocultar al cambiar de fichero');
+  }],
+  ['Ecuaciones: una orden que KaTeX no conoce avisa sin romper, las macros del proyecto valen y el interruptor de la paleta lo apaga', async (b, e) => {
+    await b.fichero(C1);
+    const mover = (l, c) => b.ev(`(()=>{const x=window.__editor.cm;x.focus();x.setCursor(${l},${c});return 1})()`);
+    const globo = "document.querySelector('.eq-globo')&&!document.querySelector('.eq-globo').hidden";
+    await b.ev("(()=>{window.__editor.cm.setValue('\\\\newcommand{\\\\mio}[1]{\\\\mathbf{#1}+1}\\n$\\\\comandoinexistente{x}$\\n$\\\\mio{z}$\\n');return 1})()");
+    await mover(1, 5);
+    await b.espera(globo + "&&!!document.querySelector('.eq-globo.error')", 'el aviso');
+    const txt = await b.ev("document.querySelector('.eq-globo').textContent");
+    assert.ok(txt.includes('KaTeX no puede dibujar esta ecuación:') && txt.includes('comandoinexistente') && txt.includes('compilación real'), txt);
+    await mover(2, 3);
+    await b.espera(globo + "&&!document.querySelector('.eq-globo.error')&&!!document.querySelector('.eq-globo .katex .mathbf')", 'la macro \\mio del proyecto');
+    await paleta(b, 'Vista previa de ecuaciones');
+    await b.espera("document.querySelector('.eq-globo').hidden&&localStorage.getItem('editor_eq_previa')==='0'", 'apagada y guardada');
+    await mover(2, 2);
+    await dormir(500);
+    assert.ok(await b.ev("document.querySelector('.eq-globo').hidden"), 'apagada: no aparece');
+    await paleta(b, 'Vista previa de ecuaciones');
+    await b.espera("localStorage.getItem('editor_eq_previa')==='1'", 'encendida otra vez');
+  }],
 ];

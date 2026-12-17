@@ -47,6 +47,16 @@ En los demás proyectos se listan todos los `.tex` y `.bib`, sin una estructura 
 
 Un fichero que no esté en UTF-8 se abre en solo lectura, con un botón para convertirlo.
 
+### Vista previa de ecuaciones
+
+Con el cursor dentro de una fórmula de un fichero `.tex`, un globo bajo la línea la dibuja al momento, sin compilar. Detecta `$…$`, `$$…$$`, `\(…\)`, `\[…\]` y los entornos `equation`, `align`, `gather` y `multline` (con o sin asterisco). Se actualiza una fracción de segundo después de teclear o mover el cursor, y desaparece al salir de la fórmula, con Esc, al cambiar de fichero o si la línea sale de la vista. No hace nada en los `.bib` ni en otros ficheros.
+
+- Se ignoran `\$` y lo que esté en comentarios `%`. En `align`, `gather` y `multline` se quitan `\label`, `\nonumber` y `\notag`.
+- Entiende las macros simples del proyecto que estén en los ficheros abiertos en el editor: `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareMathOperator` y `\def` sin parámetros (no las que llevan un argumento opcional por defecto). Si la macro está en un fichero que no tienes abierto, ábrelo una vez.
+- siunitx, de forma aproximada: `\qty`, `\SI`, `\num`, `\unit`, `\si` y `\ang`, y unidades y prefijos habituales (`\meter`, `\gram`, `\second`, `\kilo`, `\milli`, `\per`, `\squared`…). Lo que no conoce lo deja tal cual.
+- **Límites.** KaTeX no es LaTeX: no carga paquetes ni conoce todas las órdenes. Si no puede dibujar la fórmula, el globo lo dice con el mensaje de KaTeX; eso no significa que falle al compilar. La compilación y el PDF son la referencia.
+- **Desactivar.** Ctrl+K, «Vista previa de ecuaciones: activar/desactivar». Se recuerda en el navegador (`editor_eq_previa`) y está activada por defecto. KaTeX (MIT) va incluido en `tools\editor\static\vendor\katex` y solo se carga la primera vez que se necesita.
+
 ## Aspecto
 
 - El botón del sol o la luna cambia entre el modo claro y el oscuro.

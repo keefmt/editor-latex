@@ -101,6 +101,7 @@ La primera compilación puede tardar, porque MiKTeX descarga los paquetes que ne
 
 ![Autocompletado de citas con autor, año y título](docs/img/citas.png)
 
+- **Vista previa de ecuaciones.** Con el cursor dentro de una fórmula, un globo la dibuja con KaTeX sin compilar (ver `docs\USO.md`; es aproximada, la compilación manda).
 - **Autocompletado.** Al teclear `\` aparecen comandos y entornos. Dentro de `\cite{` se busca por clave, autor, año o título; dentro de `\ref{` o `\cref{`, por la etiqueta o por el pie de la figura o tabla, y dentro de `\gls{`, entre las siglas. En `\includegraphics{` e `\input{` propone las imágenes y los ficheros `.tex` del proyecto.
 - **Ir a la definición.** F12 o Ctrl+clic sobre una etiqueta, una cita o un fichero abre el sitio donde está definido.
 - **Formato rápido.** Ctrl+B pone la selección en negrita (`\textbf`) y Ctrl+I en cursiva (`\textit`); al repetir, se quita.
@@ -249,4 +250,4 @@ Las capturas muestran un documento de ejemplo con datos inventados.
 
 ## Licencia
 
-Este repositorio no tiene todavía una licencia propia. Los componentes de terceros conservan la suya: CodeMirror 5.65.18 (MIT) y PDF.js 6.5.438 (Apache 2.0), ambos en `tools\editor\static\vendor\`.
+Este repositorio no tiene todavía una licencia propia. Los componentes de terceros conservan la suya: CodeMirror 5.65.18 (MIT), KaTeX 0.19.1 (MIT) y PDF.js 6.5.438 (Apache 2.0), todos en `tools\editor\static\vendor\`.

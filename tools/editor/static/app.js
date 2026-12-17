@@ -3104,6 +3104,7 @@
       { etq: 'Figura desde script…', tipo: 'Acción', ic: 'i-grafica', run: clic('btn-figura') },
       { etq: 'Importar PNG…', tipo: 'Acción', ic: 'i-imagen', run: clic('btn-png') },
       { etq: 'Conmutar tema claro/oscuro', tipo: 'Acción', ic: 'i-luna', run: clic('btn-tema') },
+      { etq: 'Vista previa de ecuaciones: activar/desactivar', tipo: 'Acción', alias: 'katex formulas matematicas', ic: 'i-lista', run: alternarEq },
       { etq: 'Letra más grande', tipo: 'Letra', ic: 'i-mas', run: () => cambiarLetra(1) },
       { etq: 'Letra más pequeña', tipo: 'Letra', ic: 'i-menos', run: () => cambiarLetra(-1) },
       { etq: 'Letra normal (' + LETRA.def + ' px)', tipo: 'Letra', ic: 'i-refrescar', run: () => ponerLetra(LETRA.def) },
@@ -3258,6 +3259,96 @@
         abrirBuscar();
       }
     }, true);
+  }
+
+  /* ===================== 12d. Vista previa de ecuaciones (KaTeX local, sin compilar) ===================== */
+  // La lógica de detección vive en static/ecuaciones.js (window.TesisEcuaciones); KaTeX se carga la primera vez que hace falta
+  const EQ = { activa: lsGet('editor_eq_previa') !== '0', globo: null, timer: null, katex: null, n: 0, vis: false, ini: null, esc: null };
+  function cargarKatex() {
+    if (window.katex) return Promise.resolve(window.katex);
+    if (EQ.katex) return EQ.katex;
+    EQ.katex = new Promise((ok, mal) => {
+      document.head.append(el('link', { rel: 'stylesheet', href: 'static/vendor/katex/katex.min.css' }));
+      const js = el('script', { src: 'static/vendor/katex/katex.min.js' });
+      js.onload = () => (window.katex ? ok(window.katex) : mal(new Error('KaTeX no se inicializó')));
+      js.onerror = () => { EQ.katex = null; js.remove(); mal(new Error('no se pudo cargar static/vendor/katex')); };
+      document.head.append(js);
+    });
+    return EQ.katex;
+  }
+  function globoEq() {
+    if (!EQ.globo) { EQ.globo = el('div', { class: 'eq-globo', role: 'status', 'aria-live': 'polite', hidden: true }); document.body.append(EQ.globo); }
+    return EQ.globo;
+  }
+  function ocultarEq() {
+    EQ.n++; EQ.vis = false; clearTimeout(EQ.timer);
+    if (EQ.globo) EQ.globo.hidden = true;
+  }
+  // Definiciones de macros del texto ya cargado: los demás ficheros abiertos primero y el actual el último (gana)
+  function macrosEq() {
+    const E = window.TesisEcuaciones, doc = cm.getDoc();
+    let txt = '';
+    for (const [p, e] of abiertos) if (e.doc && e.doc !== doc && /\.(tex|sty|cls)$/i.test(p)) txt += '\n' + e.doc.getValue();
+    return Object.assign({}, E.BASE, E.parsearMacros(txt + '\n' + cm.getValue()));
+  }
+  // Bajo la línea del cursor; arriba si no cabe o si el autocompletado ocupa el sitio de abajo; fuera de vista se oculta
+  function colocarEq(g) {
+    const c = cm.cursorCoords(cm.getCursor('head'), 'window');
+    const r = cm.getScrollerElement().getBoundingClientRect();
+    if (c.bottom < r.top || c.top > r.bottom) { g.hidden = true; return; }
+    g.hidden = false;
+    const w = g.offsetWidth, h = g.offsetHeight;
+    const arriba = !!cm.state.completionActive || (c.bottom + 6 + h > window.innerHeight - 8 && c.top - 6 - h > 8);
+    g.style.top = Math.max(8, arriba ? c.top - 6 - h : c.bottom + 6) + 'px';
+    g.style.left = Math.max(8, Math.min(c.left, window.innerWidth - w - 8)) + 'px';
+  }
+  async function actualizarEq() {
+    const n = ++EQ.n;
+    const E = window.TesisEcuaciones;
+    if (!EQ.activa || !E || !state.path || !/\.tex$/i.test(state.path) || !cm.hasFocus()) { ocultarEq(); return; }
+    const t = cm.getValue();
+    const r = E.buscarMatematicas(t, cm.indexFromPos(cm.getCursor('head')));
+    if (!r) { EQ.esc = null; ocultarEq(); return; }
+    if (EQ.esc === r.ini) { ocultarEq(); return; }   // se cerró con Esc: no vuelve hasta salir de estas matemáticas
+    const p = E.preparar(t, r);
+    if (!p.tex) { ocultarEq(); return; }
+    let ka = null, fallo = null;
+    try { ka = await cargarKatex(); } catch (x) { fallo = 'no se pudo cargar KaTeX (' + (x.message || x) + ')'; }
+    if (n !== EQ.n) return;   // el cursor se movió mientras cargaba
+    const g = globoEq();
+    g.textContent = '';
+    if (!fallo) {
+      const cuerpo = el('div', { class: 'eq-cuerpo' });
+      try {
+        if (p.tex.length > 20000) throw new Error('es demasiado larga para la vista previa');
+        ka.render(p.tex, cuerpo, { displayMode: p.display, throwOnError: true, trust: false, strict: 'ignore', maxSize: 1000, maxExpand: 1000, macros: macrosEq() });
+        g.className = 'eq-globo';
+        g.append(cuerpo);
+      } catch (x) { fallo = String((x && x.message) || x); }
+    }
+    if (fallo) {
+      g.className = 'eq-globo error';
+      g.append(el('div', { class: 'eq-msg', text: 'KaTeX no puede dibujar esta ecuación: ' + fallo }),
+        el('div', { class: 'eq-nota', text: 'La compilación real con LaTeX puede ir bien: KaTeX no conoce todos los paquetes ni todas las órdenes.' }));
+    }
+    EQ.vis = true; EQ.ini = r.ini;
+    colocarEq(g);
+  }
+  function programarEq() { clearTimeout(EQ.timer); EQ.timer = setTimeout(actualizarEq, 150); }
+  function alternarEq() {
+    EQ.activa = !EQ.activa;
+    lsSet('editor_eq_previa', EQ.activa ? '1' : '0');
+    if (EQ.activa) programarEq(); else ocultarEq();
+    mensaje('Vista previa de ecuaciones ' + (EQ.activa ? 'activada' : 'desactivada'));
+  }
+  function iniciarEcuaciones() {
+    cm.on('cursorActivity', programarEq);
+    cm.on('change', programarEq);
+    cm.on('focus', programarEq);
+    cm.on('blur', ocultarEq);
+    cm.on('swapDoc', () => { EQ.esc = null; ocultarEq(); });
+    cm.on('scroll', () => { if (EQ.vis && EQ.globo) colocarEq(EQ.globo); });
+    cm.on('keydown', (c, e) => { if (e.key === 'Escape' && EQ.vis) { EQ.esc = EQ.ini; ocultarEq(); } });
   }
 
   // --- Palabras de sesión y meta diaria (diferencias respecto a líneas base; sin IA)
@@ -3950,6 +4041,7 @@
   iniciarChat();
   iniciarTabsFicheros();
   iniciarBarraEstado();
+  iniciarEcuaciones();
   iniciarNavegacion();
   iniciarInicio();
 

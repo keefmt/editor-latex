@@ -496,6 +496,12 @@ kbd { font: 600 var(--fs-1)/1 var(--font-mono); color: var(--texto); background:
 .cm-linea-resaltada { background: var(--linea-resaltada) !important; }
 
 /* Popup de autocompletado (show-hint + clases del autocompletado propio) */
+/* Vista previa de ecuaciones (KaTeX): globo flotante bajo la línea del cursor */
+.eq-globo { position: fixed; z-index: 1050; max-width: min(720px, 92vw); max-height: 40vh; overflow: hidden; pointer-events: none; background: var(--superficie); color: var(--texto); border: 1px solid var(--borde); border-radius: var(--r2); box-shadow: var(--sombra); padding: var(--s2) var(--s3); font-family: var(--font-ui); font-size: var(--fs-2); }
+.eq-globo[hidden] { display: none; }
+.eq-globo .katex-display { margin: 0; }
+.eq-globo.error { background: var(--aviso-bg); border-color: var(--aviso-borde); color: var(--aviso); }
+.eq-globo .eq-nota { margin-top: var(--s1); font-size: var(--fs-1); }
 .CodeMirror-hints { background: var(--superficie); color: var(--texto); border: 1px solid var(--borde); border-radius: var(--r2); box-shadow: var(--sombra); padding: var(--s1); font-family: var(--font-ui); font-size: var(--fs-2); max-height: 20em; z-index: 1100; }
 .CodeMirror-hint { color: var(--texto); border-radius: var(--r1); padding: var(--s1) var(--s2); white-space: pre; }
 li.CodeMirror-hint-active { background: var(--acento); color: var(--sobre-acento); }
