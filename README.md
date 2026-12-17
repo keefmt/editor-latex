@@ -77,7 +77,10 @@ La primera compilación puede tardar, porque MiKTeX descarga los paquetes que ne
 
 ![Autocompletado de citas con autor, año y título](docs/img/citas.png)
 
-- **Autocompletado.** Al teclear `\` aparecen comandos y entornos. Dentro de `\cite{` se busca por clave, autor, año o título; dentro de `\ref{`, entre las etiquetas, y dentro de `\gls{`, entre las siglas.
+- **Autocompletado.** Al teclear `\` aparecen comandos y entornos. Dentro de `\cite{` se busca por clave, autor, año o título; dentro de `\ref{` o `\cref{`, por la etiqueta o por el pie de la figura o tabla, y dentro de `\gls{`, entre las siglas. En `\includegraphics{` e `\input{` propone las imágenes y los ficheros `.tex` del proyecto.
+- **Ir a la definición.** F12 o Ctrl+clic sobre una etiqueta, una cita o un fichero abre el sitio donde está definido.
+- **Formato rápido.** Ctrl+B pone la selección en negrita (`\textbf`) y Ctrl+I en cursiva (`\textit`); al repetir, se quita.
+- **Pegar o arrastrar una imagen.** Pega una captura o arrastra un PNG al editor y se abre «Importar PNG» ya relleno. Al importar, se inserta la figura con el cursor en el pie; Tab pasa del pie a la etiqueta.
 - **Pestañas.** Varios ficheros abiertos; cada uno conserva el cursor y lo que se puede deshacer. Al volver, se recupera la sesión.
 - **Autoguardado** unos segundos después de dejar de escribir.
 - **Edición.** Cierre automático de llaves, plegado de secciones y entornos, y comentar líneas con Ctrl+/.
@@ -92,7 +95,7 @@ La columna izquierda tiene cinco pestañas:
 
 | Pestaña | Contenido |
 |---|---|
-| Ficheros | Documentos del proyecto, con palabras y pendientes |
+| Ficheros | Documentos del proyecto, con palabras y pendientes. `main.tex` y el preámbulo están en el grupo «estructura», plegado |
 | Esquema | Secciones del fichero abierto |
 | Pendientes | Todos los `\todo` del proyecto |
 | Buscar | Búsqueda en todo el proyecto, con expresiones regulares |
@@ -106,9 +109,11 @@ Con Ctrl+F y Ctrl+H se busca y se reemplaza en el fichero abierto. Ctrl+K abre u
 
 ![Un error, señalado en la lista y en el margen](docs/img/errores.png)
 
-- **Errores claros.** Cada error aparece en la lista y en el margen del editor. Púlsalo, o usa F8, para ir a su línea. Las citas y referencias sin resolver se marcan igual.
+- **Errores claros.** Cada error aparece en la lista y en el margen del editor, explicado en español: dice, por ejemplo, qué fichero falta o qué llave quedó abierta. Se muestran todos de una vez, sin repetidos y hasta 10. Púlsalo, o usa F8, para ir a su línea. Las citas y referencias sin resolver se marcan igual.
+- **Solo lo necesario.** Biber, los glosarios y las pasadas de LaTeX se repiten solo si cambió algo que leen, así que recompilar tras un cambio pequeño es más rápido.
 - **LuaLaTeX o pdfLaTeX con un botón.** El botón con el nombre del motor, junto a «Compilar», cambia de uno a otro, adapta el documento y lo compila. Si no compila con el otro motor, lo deja como estaba y explica por qué.
-- **Solo este capítulo.** En proyectos con capítulos, compila únicamente el que tienes abierto.
+- **Solo este capítulo.** En proyectos con capítulos, compila únicamente el que tienes abierto. Usa su propia carpeta de compilación, así que la compilación completa siguiente no empieza de cero.
+- **Compilar con el panel plegado.** Si ocultas el panel del PDF, el botón «Compilar» aparece en la cabecera.
 - **El último PDF no se pierde.** Si la compilación falla, se sigue mostrando el último completo, con su hora.
 - **Cancelar.** Detiene una compilación en marcha.
 
@@ -150,7 +155,7 @@ El botón **Descargar LaTeX**, en la cabecera, descarga el proyecto completo en 
 
 - **Tabla…** convierte un `.csv` o `.xlsx` en una tabla LaTeX.
 - **Figura…** ejecuta un script de Python y guarda el PDF que genera.
-- **PNG…** copia una imagen al proyecto y propone el entorno `figure`.
+- **PNG…** copia una imagen al proyecto y propone el entorno `figure`. También se puede pegar o arrastrar al editor.
 - La pestaña Figuras inserta cualquiera de ellas en el cursor, indica dónde se usa y copia su etiqueta.
 
 ![Crear una tabla desde un CSV o un Excel](docs/img/tabla.png)
@@ -189,6 +194,8 @@ F1 los muestra todos dentro de la aplicación.
 | Ctrl+S | Guardar |
 | Ctrl+K | Comandos y ficheros |
 | Ctrl+J | Ver en el PDF la línea del cursor |
+| Ctrl+B / Ctrl+I | Negrita / cursiva |
+| F12 o Ctrl+clic | Ir a la definición de la etiqueta, la cita o el fichero |
 | Ctrl+F / Ctrl+H | Buscar / reemplazar |
 | Ctrl+Mayús+F | Buscar en el proyecto |
 | F8 | Ir al error siguiente |
