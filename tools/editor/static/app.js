@@ -2910,7 +2910,7 @@
         el('span', { class: 'rec-nombre', text: it.nombre + '.' + it.ext }),
         el('span', { class: 'rec-meta', text: tamanoLegible(it.bytes) + ' · ' + uso + ' · ' + etq })));
     f.dataset.ruta = it.ruta;
-    f.title = it.ruta;
+    f.title = it.ruta + '\n' + tamanoLegible(it.bytes) + ' · ' + uso + ' · ' + etq;   // la fila recorta lo que no cabe
     f.addEventListener('dblclick', () => insertarRecurso(it, false));
     return f;
   }

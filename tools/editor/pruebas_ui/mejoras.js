@@ -52,6 +52,21 @@ const ERRORES = [
 const RARO = 'Package raro Error: algo | raro. | l.9 \\raro';
 
 module.exports = [
+  ['la lista de Figuras tiene filas de 40 px y con la vista previa abierta se ven al menos 5', async (b) => {
+    await b.fichero(C1);
+    await b.ev("document.getElementById('ltab-recursos').click();1");
+    await b.espera("document.querySelectorAll('#lista-recursos .rec-item').length===14", 'la lista de figuras');
+    await b.clic('#lista-recursos .rec-item');
+    await b.espera("!document.getElementById('recursos-previa').hidden", 'la vista previa');
+    const m = await b.ev(`(()=>{const l=document.getElementById('lista-recursos').getBoundingClientRect(),f=[...document.querySelectorAll('#lista-recursos .rec-item')].map(x=>x.getBoundingClientRect());
+      return {alturas:[...new Set(f.map(r=>Math.round(r.height)))],visibles:f.filter(r=>r.top>=l.top-1&&r.bottom<=l.bottom+1).length,
+      mini:Math.round(document.querySelector('.rec-miniatura').getBoundingClientRect().width),lineas:[...document.querySelectorAll('.rec-nombre,.rec-meta')].every(x=>x.getClientRects().length===1&&x.getBoundingClientRect().height<=20)}})()`);
+    assert.deepEqual(m.alturas, [40], JSON.stringify(m));
+    assert.equal(m.mini, 32);
+    assert.ok(m.lineas, 'el nombre y los datos deben ocupar una línea cada uno: ' + JSON.stringify(m));
+    assert.ok(m.visibles >= 5, JSON.stringify(m));   // antes: 2 con estos nombres largos (filas de 78 px)
+    assert.ok((await b.ev("document.querySelector('#lista-recursos .rec-item').title")).includes('figuras/cap01/'), 'el título completo se conserva');
+  }, { ficheros: { ...MINITESIS, ...Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`figuras/cap01/figura_con_un_nombre_bastante_largo_${String(i).padStart(2, '0')}.png`, 'x'])) } }],
   ['Ctrl+B y Ctrl+I ponen negrita y cursiva, y al repetir se quitan', async (b) => {
     await b.fichero(C1);
     const sel = (t) => b.ev(`(()=>{const c=window.__editor.cm,i=c.getValue().indexOf(${JSON.stringify(t)});c.focus();c.setSelection(c.posFromIndex(i),c.posFromIndex(i+${t.length}));return i})()`);
