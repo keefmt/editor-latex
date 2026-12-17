@@ -52,6 +52,37 @@ const ERRORES = [
 const RARO = 'Package raro Error: algo | raro. | l.9 \\raro';
 
 module.exports = [
+  ['los colores con poco contraste ya llegan a 4,5 (texto) y 3 (marcas) en los dos temas', async (b) => {
+    await b.fichero(C1);
+    await b.alFinal(); await b.escribir('\n% un comentario');
+    const luz = (c) => { const [r, g, bl] = c.match(/[\d.]+/g).slice(0, 3).map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * bl; };
+    const ratio = (a, c) => { const [x, y] = [luz(a), luz(c)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    const leer = () => b.ev(`(()=>{
+      const cs=(e,p)=>getComputedStyle(e,p||null), v=(n)=>cs(document.documentElement).getPropertyValue(n).trim();
+      const pinta=(c,n)=>{const d=document.createElement('div');d.style.cssText='position:fixed;left:-99px;color:'+v(n)+';background:'+v(n);document.body.append(d);const r=cs(d).backgroundColor;d.remove();return r};
+      const cm=window.__editor.cm.getWrapperElement(), com=cm.querySelector('.cm-comment');
+      const act=document.createElement('span');act.className='cm-busqueda-actual';cm.querySelector('.CodeMirror-lines').append(act);
+      const e=document.getElementById('estado-build');e.classList.add('aviso');if(!e.textContent)e.textContent='x';
+      const r={comentario:cs(com).color,texto:cs(cm.querySelector('.CodeMirror-lines')).color,actualFondo:cs(act).backgroundColor,actualTexto:cs(act).color,
+        punto:cs(e,'::before').backgroundColor,sep:cs(document.getElementById('sep-1'),'::before').backgroundColor,
+        seleccion:pinta(0,'--sel-editor'),resaltada:pinta(0,'--linea-resaltada'),fondo:pinta(0,'--cm-fondo'),superficie:pinta(0,'--superficie'),bg:pinta(0,'--bg')};
+      act.remove();e.classList.remove('aviso');return r})()`);
+    const t = {};
+    for (const tema of ['claro', 'oscuro']) {
+      await b.ev(`document.documentElement.setAttribute('data-tema','${tema}');1`);
+      await dormir(150);
+      const c = await leer();
+      t[tema] = {
+        'comentario sobre la selección': ratio(c.comentario, c.seleccion), 'comentario sobre la línea resaltada': ratio(c.comentario, c.resaltada), 'comentario sobre el fondo': ratio(c.comentario, c.fondo),
+        'texto sobre el resultado actual de la búsqueda': ratio(c.actualTexto, c.actualFondo),
+        'punto de aviso': ratio(c.punto, c.superficie), 'separadores': Math.min(ratio(c.sep, c.superficie), ratio(c.sep, c.bg)),
+      };
+    }
+    const minimo = (k) => (/punto|separadores/.test(k) ? 3 : 4.5);
+    const malos = [];
+    for (const [tema, m] of Object.entries(t)) for (const [k, r] of Object.entries(m)) if (r < minimo(k)) malos.push(`${tema}: ${k} ${r.toFixed(2)}`);
+    assert.deepEqual(malos, [], JSON.stringify(t));
+  }],
   ['pegar o arrastrar un PNG abre la importación con el archivo ya elegido, y pegar texto sigue igual', async (b, e) => {
     const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     // Pega o suelta un fichero sobre el editor, como lo haría el portapapeles o el Explorador
