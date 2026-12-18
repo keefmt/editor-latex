@@ -51,6 +51,7 @@ import importar_zip  # noqa: E402
 import motor  # noqa: E402
 import proyectos  # noqa: E402
 import reemplazar  # noqa: E402
+import renombrar  # noqa: E402
 import synctex  # noqa: E402
 
 CONFIG = HERE / "config.json"
@@ -806,9 +807,11 @@ def limpiar_deshacer(conservar=()):
                 pass
 
 
-def guardar_deshacer(ident, ficheros):
-    """El registro sustituye al del reemplazo anterior, cuyos .bin se borran. Los .bin ya estan escritos."""
-    write_atomic(carpeta_deshacer() / "ultimo.json", json.dumps({"id": ident, "ficheros": ficheros}).encode("utf-8"))
+def guardar_deshacer(ident, ficheros, tipo="reemplazo"):
+    """El registro sustituye al de la operacion anterior, cuyos .bin se borran: reemplazar y renombrar claves
+    comparten un unico deshacer. tipo: 'reemplazo' o 'renombrar'. Los .bin ya estan escritos."""
+    write_atomic(carpeta_deshacer() / "ultimo.json",
+                 json.dumps({"id": ident, "tipo": tipo, "ficheros": ficheros}).encode("utf-8"))
     limpiar_deshacer({"ultimo.json", *(f["antes"] for f in ficheros)})
 
 
@@ -862,11 +865,13 @@ def api_reemplazar(b):
     return con_ficheros(_reemplazar, patron, es_re, por, por_fichero)
 
 
+def _saltar(saltados, it, motivo):
+    saltados.append({"fichero": it["fichero"], "linea": it["linea"], "motivo": motivo})
+
+
 def _reemplazar(patron, es_re, por, por_fichero):
     saltados, tareas, leidos, k = [], [], {}, 0
-
-    def saltar(it, motivo):
-        saltados.append({"fichero": it["fichero"], "linea": it["linea"], "motivo": motivo})
+    saltar = lambda it, motivo: _saltar(saltados, it, motivo)   # noqa: E731
     for rel, its in por_fichero.items():
         try:
             raw = safe_rel(rel).read_bytes()
@@ -894,15 +899,27 @@ def _reemplazar(patron, es_re, por, por_fichero):
             k += 1
         leidos[rel] = (raw, lineas, validos)
     nuevos = _calcular_reemplazos(patron, es_re, por, tareas) if tareas else {}
+    return _escribir_ediciones({rel: (raw, lineas, [(it, nuevos.get(kk)) for kk, it in validos])
+                                for rel, (raw, lineas, validos) in leidos.items()}, saltados, "reemplazo")
+
+
+def _escribir_ediciones(leidos, saltados, tipo, motivo_cambio="cambió desde la búsqueda"):
+    """Nucleo de escritura de reemplazar y renombrar claves. Hay que tener FILE_LOCK.
+    leidos: {rel: (bytes leidos, lineas del texto decodificado, [(ed, nuevo)])}; cada ed tiene fichero, linea, col
+    (1-based) y len, y nuevo es el texto que ocupa su lugar (None: ya no vale). Todo lo que se ha comprobado antes
+    de llamar. Aqui se vuelve a leer el disco justo antes de escribir, se copia el fichero al historial, se guardan
+    los bytes de antes para deshacer y se escribe con el BOM y los finales de linea que tenia. Si algo falla a mitad,
+    lo ya escrito queda registrado para deshacer. -> {ok, cambiados, saltados, deshacer_id}"""
+    saltar = lambda it, motivo: _saltar(saltados, it, motivo)   # noqa: E731
     ident = format(time.time_ns(), "x")
     cambiados, registro = [], []
     try:
         for rel, (raw, lineas, validos) in leidos.items():
             n, izq, aplicados = 0, {}, []   # izq: linea -> donde empieza lo ya cambiado; se va de derecha a izquierda
-            for kk, it in sorted(validos, key=lambda x: (x[1]["linea"], -x[1]["col"])):
-                nuevo, a = nuevos.get(kk), it["col"] - 1
+            for it, nuevo in sorted(validos, key=lambda x: (x[0]["linea"], -x[0]["col"])):
+                a = it["col"] - 1
                 if nuevo is None:
-                    saltar(it, "cambió desde la búsqueda")
+                    saltar(it, motivo_cambio)
                 elif a + it["len"] > izq.get(it["linea"], 1 << 60):
                     saltar(it, "se solapa con otra coincidencia")
                 else:
@@ -923,7 +940,7 @@ def _reemplazar(patron, es_re, por, por_fichero):
                 actual = None
             if actual != raw:   # alguien lo ha tocado mientras se calculaba: no se pisa
                 for it in aplicados:
-                    saltar(it, "cambió desde la búsqueda")
+                    saltar(it, motivo_cambio)
                 continue
             nombre = f"{ident}_{len(registro)}.bin"
             try:
@@ -942,7 +959,7 @@ def _reemplazar(patron, es_re, por, por_fichero):
     finally:   # aunque algo falle a mitad, lo ya reemplazado se puede deshacer
         try:
             if registro:
-                guardar_deshacer(ident, registro)
+                guardar_deshacer(ident, registro, tipo)
             else:
                 ident = None
                 previo = leer_deshacer()
@@ -960,10 +977,12 @@ def api_reemplazar_deshacer(b):
 
 
 def _deshacer(ident):
-    """Devuelve cada fichero a como estaba, solo si sigue como lo dejo el reemplazo."""
+    """Devuelve cada fichero a como estaba, solo si sigue como lo dejo el reemplazo o el renombrado."""
     reg = leer_deshacer()
     if not reg or reg["id"] != ident:
-        raise ApiError(404, "Ya no se puede deshacer ese reemplazo.")
+        raise ApiError(404, "Ya no se puede deshacer esa operación.")
+    tipo = reg.get("tipo") if reg.get("tipo") in ("reemplazo", "renombrar") else "reemplazo"
+    despues = "renombrado" if tipo == "renombrar" else "reemplazo"
     restaurados, saltados, pendientes = [], [], []
     for f in reg["ficheros"]:
         try:
@@ -985,7 +1004,7 @@ def _deshacer(ident):
             pendientes.append(f)
             continue
         if sha(actual) != f.get("despues"):
-            saltados.append({"fichero": rel, "motivo": "modificado después del reemplazo"})
+            saltados.append({"fichero": rel, "motivo": f"modificado después del {despues}"})
             continue
         try:
             previo = (carpeta_deshacer() / antes).read_bytes()
@@ -998,10 +1017,147 @@ def _deshacer(ident):
             continue
         restaurados.append({"fichero": rel})
     if pendientes:   # solo se conserva lo que no se pudo restaurar por un fallo de lectura o escritura
-        guardar_deshacer(reg["id"], pendientes)
+        guardar_deshacer(reg["id"], pendientes, tipo)
     else:
         limpiar_deshacer()
-    return {"ok": True, "restaurados": restaurados, "saltados": saltados, "pendientes": len(pendientes)}
+    return {"ok": True, "restaurados": restaurados, "saltados": saltados, "pendientes": len(pendientes), "tipo": tipo}
+
+
+# ------------------------------------------------------------ renombrar labels, citas y siglas
+MAX_RENOMBRAR = 2000   # apariciones de una clave que se renombran de una vez
+MSG_BIB = "La clave nueva no está en ningún .bib del proyecto: las citas quedarían sin entrada."
+
+
+def _datos_renombrar(b, con_nuevo):
+    tipo, viejo, nuevo = b.get("tipo"), b.get("viejo"), b.get("nuevo")
+    if con_nuevo is None:   # vista previa: sin nombre nuevo solo se listan las apariciones
+        con_nuevo = isinstance(nuevo, str) and nuevo != ""
+    msg = renombrar.validar(tipo, viejo, nuevo if con_nuevo else None)
+    if not msg and con_nuevo and not isinstance(nuevo, str):
+        msg = "falta el nombre nuevo"
+    if msg:
+        raise ApiError(400, msg)
+    return tipo, viejo, nuevo if con_nuevo else None
+
+
+def _claves_bib():
+    """Claves que ve el proyecto para citar: las de sus .bib y los \\bibitem de los .tex (como check_refs)."""
+    claves = set()
+    for bib in (b for b in bibs_proyecto() if b.is_file()):
+        try:
+            texto = decode(bib.read_bytes())
+        except OSError:
+            continue
+        claves.update(c for t, c in RE_ENTRADA.findall(texto) if t.lower() not in ("comment", "string", "preamble"))
+    return claves
+
+
+def _escanear_clave(tipo, viejo, nuevo):
+    """Recorre los .tex del proyecto. -> (apariciones por fichero {rel: [..]}, ficheros que no son UTF-8,
+    conflicto o None, aviso_bib). Una sola lectura de cada fichero, sin escribir nada."""
+    por_fichero, no_utf8, existe, bibitems = {}, [], False, set()
+    for rel, f in tex_proyecto():
+        try:
+            raw = f.read_bytes()
+        except OSError:
+            continue
+        texto, utf8 = decode_editable(raw)
+        aps = renombrar.apariciones(texto, tipo, viejo)
+        if aps:
+            lineas = texto.split("\n")
+            for a in aps:   # el trozo de linea que se ve en la vista previa
+                linea = lineas[a["linea"] - 1]
+                desde = max(0, a["col"] - 1 - ANTES_TROZO) if len(linea) > MAX_TROZO else 0
+                a.update(fichero=rel, texto=linea[desde:desde + MAX_TROZO], desde=desde, recortado=desde + MAX_TROZO < len(linea))
+            por_fichero[rel] = aps
+            if not utf8:
+                no_utf8.append(rel)
+        if nuevo is None:
+            continue
+        if tipo == "cita":
+            bibitems.update(k for k in (m.strip() for m in RE_BIBITEM.findall(renombrar.separar(texto)[0])) if k and "#" not in k)
+        else:
+            existe = existe or nuevo in renombrar.definidas(texto, tipo)
+    conflicto = aviso_bib = None
+    if nuevo is not None and tipo == "cita":
+        aviso_bib = nuevo not in _claves_bib() | bibitems
+    elif nuevo is not None and existe:
+        conflicto = (f"Ya existe un \\label{{{nuevo}}} en el proyecto." if tipo == "etiqueta"
+                     else f"Ya existe una sigla llamada «{nuevo}».")
+    return por_fichero, no_utf8, conflicto, aviso_bib
+
+
+def api_renombrar_clave_previa(b):
+    """Que cambiaria al renombrar una clave: cada aparicion con un trozo de su linea. No escribe nada."""
+    tipo, viejo, nuevo = _datos_renombrar(b, None)
+    por_fichero, no_utf8, conflicto, aviso_bib = _escanear_clave(tipo, viejo, nuevo)
+    total = sum(len(v) for v in por_fichero.values())
+    if total > MAX_RENOMBRAR:
+        raise ApiError(400, f"Demasiadas apariciones ({total}; máximo {MAX_RENOMBRAR}).")
+    aps = [a for lista in por_fichero.values() for a in lista]
+    r = {"apariciones": aps, "ficheros": len(por_fichero), "no_utf8": no_utf8}
+    if conflicto:
+        r["conflicto"] = conflicto
+    if aviso_bib:
+        r["aviso_bib"] = True
+    return r
+
+
+def api_renombrar_clave(b):
+    """Renombra la clave en todo el proyecto, tras comprobar cada aparicion contra lo que vio la vista previa."""
+    tipo, viejo, nuevo = _datos_renombrar(b, True)
+    esperado = b.get("esperado")
+    if not isinstance(esperado, list) or not esperado:
+        raise ApiError(400, "no hay nada que renombrar")
+    if len(esperado) > MAX_RENOMBRAR:
+        raise ApiError(400, f"Demasiadas apariciones (máximo {MAX_RENOMBRAR}).")
+    permitidos = {r.lower(): r for r, _ in tex_proyecto()}
+    por_fichero = {}
+    for it in esperado:
+        if not (isinstance(it, dict) and isinstance(it.get("fichero"), str) and all(_entero(it.get(k)) for k in ("linea", "col", "len"))
+                and it["len"] == len(viejo)):
+            raise ApiError(400, "aparición no válida")
+        rel = rel_of(safe_rel(it["fichero"]))
+        if rel.lower() not in permitidos:
+            raise ApiError(400, f"{it['fichero']} no es un fichero .tex del proyecto")
+        por_fichero.setdefault(permitidos[rel.lower()], []).append(
+            {"fichero": permitidos[rel.lower()], "linea": it["linea"], "col": it["col"], "len": it["len"]})
+    return con_ficheros(_renombrar_clave, tipo, viejo, nuevo, b.get("confirmar_sin_bib") is True, por_fichero)
+
+
+def _renombrar_clave(tipo, viejo, nuevo, confirmado, esperado):
+    por_fichero, _, conflicto, aviso_bib = _escanear_clave(tipo, viejo, nuevo)   # lo de ahora, no lo de la vista previa
+    if conflicto:
+        raise ApiError(409, conflicto)
+    if aviso_bib and not confirmado:
+        raise ApiError(409, MSG_BIB + " Confirma que quieres renombrarla igualmente.")
+    saltados, leidos = [], {}
+    for rel in sorted(set(esperado) | set(por_fichero)):
+        its, actuales = esperado.get(rel, []), {(a["linea"], a["col"]): a for a in por_fichero.get(rel, [])}
+        try:
+            raw = safe_rel(rel).read_bytes()
+            raw.decode("utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            motivo = "no se pudo leer el fichero" if isinstance(e, OSError) else "no está en UTF-8: ábrelo en el editor y conviértelo antes"
+            for it in its or [{"fichero": rel, "linea": a["linea"]} for a in actuales.values()]:
+                _saltar(saltados, it, motivo)
+            continue
+        lineas, vistos, validos = decode(raw).split("\n"), set(), []
+        for it in sorted(its, key=lambda x: (x["linea"], x["col"])):
+            if (it["linea"], it["col"]) in vistos:
+                continue   # repetida
+            vistos.add((it["linea"], it["col"]))
+            if (it["linea"], it["col"]) in actuales:
+                validos.append((it, nuevo))
+            else:
+                _saltar(saltados, it, "cambió desde la vista previa")
+        for (linea, col) in sorted(set(actuales) - vistos):
+            _saltar(saltados, {"fichero": rel, "linea": linea}, "apareció después de la vista previa")
+        if validos:
+            leidos[rel] = (raw, lineas, validos)
+    r = _escribir_ediciones(leidos, saltados, "renombrar", "cambió desde la vista previa")
+    r["saltados"].sort(key=lambda s: (s["fichero"].lower(), s["linea"]))
+    return r
 
 
 RE_TODO_CMD = re.compile(r"\\(?:todo|TODO)\b")
@@ -2530,6 +2686,8 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/copia": lambda: api_copia(b),
                 "/api/reemplazar": lambda: api_reemplazar(b),
                 "/api/reemplazar_deshacer": lambda: api_reemplazar_deshacer(b),
+                "/api/renombrar_clave_previa": lambda: api_renombrar_clave_previa(b),
+                "/api/renombrar_clave": lambda: api_renombrar_clave(b),
                 "/api/fichero_nuevo": lambda: api_fichero_nuevo(b),
                 "/api/renombrar": lambda: api_renombrar(b),
                 "/api/motor": lambda: api_motor(b),
