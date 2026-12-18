@@ -101,10 +101,10 @@ Está en «Más acciones» y en Ctrl+K («entregar»). Guarda el fichero abierto
 | Grupo | Qué contiene |
 |---|---|
 | Bloqueantes | Errores de la última compilación; citas sin entrada en el `.bib`; referencias sin `\label`; `\label` duplicados; siglas sin definir; ficheros incluidos que no existen; problemas con el documento principal o el `.bib` |
-| Para revisar | Pendientes (`\todo`, `% TODO`, `% FIXME`) de los ficheros del documento; líneas desbordadas (overfull) de la última compilación; caracteres invisibles o de control en el texto: espacio, separador y unidor de ancho cero, unidor de palabras, guion blando, `U+FEFF` fuera del inicio del fichero y otros de control |
-| Información | `\label` definidos que nadie referencia; páginas del PDF; aviso «compila antes de entregar» si no hay PDF o si algún `.tex` o `.bib` es más nuevo que él |
+| Para revisar | Pendientes (`\todo`, `% TODO`, `% FIXME`) de los ficheros del documento; líneas desbordadas (overfull) de la última compilación; caracteres invisibles o de control en el texto: espacio, separador y unidor de ancho cero, unidor de palabras, guion blando, `U+FEFF` fuera del inicio del fichero, el carácter de sustitución `U+FFFD` (suele indicar una codificación incorrecta), los controles de dirección del texto y los separadores de línea y de párrafo de Unicode, y otros de control. El espacio duro `U+00A0` no se señala: en LaTeX es legítimo |
+| Información | `\label` definidos que nadie referencia (también cuentan `\labelcref`, `\namecref`, `\vpageref`, `\subref` y similares); páginas del PDF; aviso «compila antes de entregar» si no hay PDF o si algún `.tex` o `.bib` es más nuevo que él |
 
-Los errores y las líneas desbordadas salen de `build/status.json`, que deja cada compilación: si no compilas, el informe lo dice. Un `\label` que solo se usa desde una orden propia (por ejemplo `\figref{...}`) aparecerá como no referenciado. Desde la consola: `py tools\check_refs.py --entregar`.
+Los errores y las líneas desbordadas salen de `build/status.json`, que deja cada compilación: si no compilas, el informe lo dice. Si has editado algo después de compilar, los errores de esa compilación pasan a Información (pueden estar ya corregidos) y no se cuentan sus líneas desbordadas; lo mismo ocurre con las de una compilación de un solo capítulo. El informe lleva la hora y desaparece al guardar o compilar, porque ya no describiría el texto actual. Un `\label` que solo se usa desde una orden propia (por ejemplo `\figref{...}`) aparecerá como no referenciado. Desde la consola: `py tools\check_refs.py --entregar`.
 
 ## Llevar el proyecto a Overleaf u otro editor
 

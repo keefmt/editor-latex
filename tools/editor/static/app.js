@@ -786,6 +786,7 @@
     }
     state.hash = r.data.hash;
     state.borrado = null;
+    invalidarEntrega();
     fallo(null);
     $('aviso-disco').hidden = true;
     if (cm.isClean(gen)) { marcarSucio(false); borrarBorrador(path); }
@@ -1298,6 +1299,7 @@
     if ($('btn-compilar').disabled) return false;   // Ctrl+Enter con una compilación ya en marcha
     ocupadoBuild(true);
     if (!(await guardarSiSucio())) { ocupadoBuild(false); mensaje('No se compila: el fichero no está guardado.', true); return false; }
+    invalidarEntrega();
     ocupadoBuild(true, true);
     estadoBuild(limpiar ? 'Compilando de cero…' : 'Compilando…', 'activo');
     const only = solo ? state.path.replace(/\.tex$/, '') : null;
@@ -1374,13 +1376,19 @@
     const r = await api('POST', '/api/antes_entregar');
     ocupadoBuild(false);
     if (!r.ok) { estadoBuild('Antes de entregar: ' + errTxt(r), 'error'); abrirPanel('panel'); mostrarPanel('build'); return; }
-    state.lastEntrega = r.data;
+    state.lastEntrega = { ...r.data, hora: hhmm() };
     const { bloqueantes: b, revisar: v } = r.data.resumen;
     estadoBuild('Antes de entregar: ' + (b ? b + (b === 1 ? ' bloqueante' : ' bloqueantes') : 'sin bloqueantes')
       + ' · ' + v + ' para revisar', b ? 'error' : (v ? 'aviso' : 'ok'));
     pintarLista();
     abrirPanel('panel');
     mostrarPanel('build');
+  }
+  // El informe describe el texto de cuando se pidió: al guardar o compilar deja de valer
+  function invalidarEntrega() {
+    if (!state.lastEntrega) return;
+    state.lastEntrega = null;
+    pintarLista();
   }
   // Un grupo del informe: el encabezado sale siempre, aunque esté vacío
   function grupoEntrega(titulo, vacio, items, clase) {
@@ -1438,7 +1446,7 @@
     }
     const en = state.lastEntrega;
     if (en) {
-      c.append(el('h3', { text: 'Antes de entregar' }),
+      c.append(el('h3', { text: 'Antes de entregar · informe de las ' + en.hora }),
         grupoEntrega('Bloqueantes', 'Nada impide entregar.', en.bloqueantes, 'error'),
         grupoEntrega('Para revisar', 'Nada que revisar.', en.revisar, 'aviso'),
         grupoEntrega('Información', 'Sin información.', en.informacion, 'aviso'));

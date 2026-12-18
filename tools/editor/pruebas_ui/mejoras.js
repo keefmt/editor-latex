@@ -855,7 +855,7 @@ module.exports = [
     const hs = () => b.ev(`[...${lista}.querySelectorAll('h4')].map(x=>x.textContent)`);
     const base = await hs();
     assert.ok(base.some((t) => t.startsWith('Bloqueantes (')) && base.some((t) => t.startsWith('Para revisar (')) && base.some((t) => t.startsWith('Información (')), base.join());
-    assert.ok(await b.ev(`${lista}.querySelector('h3').textContent==='Antes de entregar'`), 'el título del informe');
+    assert.ok(await b.ev(`/^Antes de entregar · informe de las \\d\\d:\\d\\d$/.test(${lista}.querySelector('h3').textContent)`), 'el título del informe lleva la hora');
     assert.match(await b.ev("document.getElementById('estado-build')?.textContent||document.body.textContent"), /Antes de entregar: sin bloqueantes/);
     // ahora con problemas de cada tipo
     e.escribir(C1, '\\chapter{El huerto}\\label{ch:huerto}\n\n\\todo{citar}\\cite{fantasma} cero\u200bancho \\ref{sec:nada}\n\\label{sin:uso}\n');
@@ -871,5 +871,17 @@ module.exports = [
     await b.ev(`(()=>{const x=[...${lista}.querySelectorAll('.entrada.clic')].find(n=>n.textContent.includes('sin:uso'));x.focus();x.click();return 1})()`);
     await b.espera(`window.__editor.state.path===${JSON.stringify(C1)}&&window.__editor.cm.getCursor().line===3`, 'abrir la línea del label sin usar');
     assert.ok(await b.ev(`[...${lista}.querySelectorAll('.entrada.clic')].every(n=>n.getAttribute('role')==='button'&&n.tabIndex===0)`), 'accesibles con teclado');
+    // el informe caduca al guardar un cambio; «Comprobar referencias» no se ve afectado
+    await paleta(b, 'Comprobar referencias');
+    await b.espera(`${lista}.textContent.includes('Comprobar referencias:')`, 'las referencias');
+    await b.ev("window.__editor.state.lastEntrega.marca=1;1");   // para distinguir el informe nuevo del anterior
+    await paleta(b, 'entregar');
+    await b.espera("window.__editor.state.lastEntrega&&!window.__editor.state.lastEntrega.marca", 'el informe otra vez');
+    await b.alFinal(); await b.escribir(' más');
+    await b.tecla('s', 2);
+    await b.espera(`!${lista}.querySelector('h3')`, 'el informe caduca');
+    assert.ok((await b.ev(`${lista}.textContent`)).includes('Comprobar referencias'), 'las referencias siguen');
+    await paleta(b, 'entregar');
+    await b.espera(`!!${lista}.querySelector('h3')`, 'el informe nuevo');
   }],
 ];

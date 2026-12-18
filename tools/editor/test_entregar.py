@@ -245,3 +245,95 @@ def test_la_ruta_esta_registrada_como_post_y_protegida():
     ruta = fuente.index('"/api/antes_entregar": api_antes_entregar')
     assert fuente.rindex('if m == "POST":', 0, ruta) > fuente.rindex('if m == "GET":', 0, ruta)
     assert fuente.index("self._con_proyecto(", 0) < ruta   # solo se llega a _ruta tras las comprobaciones
+
+
+# ------------------------------------------------------------ arreglos de la revisión
+@pytest.mark.parametrize("c,nombre", [
+    ("\ufffd", "caracter de sustitucion, probable codificacion incorrecta (U+FFFD)"),
+    ("\u200e", "marca de izquierda a derecha (U+200E)"),
+    ("\u200f", "marca de derecha a izquierda (U+200F)"),
+    ("\u202a", "incrustacion de izquierda a derecha (U+202A)"),
+    ("\u202b", "incrustacion de derecha a izquierda (U+202B)"),
+    ("\u202c", "fin de formato direccional (U+202C)"),
+    ("\u202d", "forzado de izquierda a derecha (U+202D)"),
+    ("\u202e", "forzado de derecha a izquierda (U+202E)"),
+    ("\u2066", "aislamiento de izquierda a derecha (U+2066)"),
+    ("\u2067", "aislamiento de derecha a izquierda (U+2067)"),
+    ("\u2068", "aislamiento de primer fuerte (U+2068)"),
+    ("\u2069", "fin de aislamiento direccional (U+2069)"),
+    ("\u2028", "separador de linea (U+2028)"),
+    ("\u2029", "separador de parrafo (U+2029)"),
+])
+def test_mas_caracteres_problematicos(raiz, c, nombre):
+    proyecto(raiz, f"uno\nse{c}paro\n")
+    r = check_refs.caracteres_invisibles(raiz / "main.tex")
+    assert [(p["linea"], p["mensaje"]) for p in r] == [(2, nombre)]
+
+
+def test_espacio_duro_no_cuenta_y_un_byte_invalido_si(raiz):
+    proyecto(raiz, "a\u00a0b ~c\n")
+    assert check_refs.caracteres_invisibles(raiz / "main.tex") == []
+    proyecto(raiz, b"caf\xe9 mal codificado\n")   # Windows-1252: no es UTF-8
+    r = check_refs.caracteres_invisibles(raiz / "main.tex")
+    assert [p["mensaje"] for p in r] == ["caracter de sustitucion, probable codificacion incorrecta (U+FFFD)"]
+
+
+def test_mas_formas_de_referenciar_cuentan_como_uso(raiz):
+    labs = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+    proyecto(raiz, "".join(f"\\label{{{x}}}" for x in labs) + "\n"
+             "\\labelcref{a}\\namecref{b}\\nameCref{c}\\lcnamecref{d}\\vpageref{e}\\vpageref[arriba][abajo]{f}"
+             "\\autopageref{g}\\subref{h}\\vrefrange{i}{j}\n")
+    assert check_refs.labels_sin_usar(raiz / "main.tex") == []
+
+
+def test_check_no_cuenta_las_formas_extra_como_uso_de_citas(raiz):
+    # check() no cambia: \labelcref{x} sigue sin comprobarse como referencia
+    proyecto(raiz, "\\labelcref{no_existe}\n")
+    assert check_refs.check(raiz / "main.tex", check_refs.bibliografias(raiz / "main.tex")) == []
+
+
+def test_datos_de_build_mal_formados_no_dan_error(raiz):
+    proyecto(raiz)
+    poner(raiz, "build/status.json", json.dumps({"ok": False, "errores": ["texto", 3, None,
+          {"fichero": "cap1.tex", "linea": "7", "mensaje": ["raro"]}], "overfull": "muchos", "paginas": "x"}))
+    poner(raiz, "build/ultimo_ok.pdf", b"%PDF-1.5\n")
+    poner(raiz, "build/ultimo_ok.json", json.dumps(["no", "es", "dict"]))
+    r = server.api_antes_entregar()
+    assert [x["tipo"] for x in r["bloqueantes"]] == ["error_compilacion"]
+    assert r["bloqueantes"][0]["linea"] == 0 and isinstance(r["bloqueantes"][0]["mensaje"], str)
+    poner(raiz, "build/ultimo_ok.json", json.dumps({"solo": 5, "paginas": "doce", "fecha": None}))
+    poner(raiz, "build/status.json", json.dumps({"ok": True, "overfull": [1], "paginas": 4.5, "errores": "no"}))
+    r = server.api_antes_entregar()
+    assert r["ok"] is True and "overfull" not in tipos(r, "revisar") and "paginas" not in tipos(r, "informacion")
+    for contenido in ("[]", "42", "null", "{no es json"):
+        poner(raiz, "build/status.json", contenido)
+        assert server.api_antes_entregar()["resumen"]["compilado"] is False
+
+
+def test_compilacion_anterior_a_los_cambios_no_bloquea(raiz):
+    proyecto(raiz)
+    estado(raiz, ok=False, errores=[{"fichero": "cap1.tex", "linea": 3, "mensaje": "Missing $ inserted."}])
+    t = (raiz / "build" / "status.json").stat().st_mtime
+    os.utime(raiz / "cap1.tex", (t + 60, t + 60))   # se editó después de compilar
+    r = server.api_antes_entregar()
+    assert r["ok"] is True and r["bloqueantes"] == []
+    info = [(x["tipo"], x["mensaje"]) for x in r["informacion"]]
+    assert info[0][0] == "compilacion_obsoleta" and "compila de nuevo" in info[0][1]
+    assert ("error_compilacion_antiguo", "Missing $ inserted.") in info
+    os.utime(raiz / "cap1.tex", (t - 60, t - 60))   # y si no se tocó, sí bloquea
+    assert tipos(server.api_antes_entregar(), "bloqueantes") == ["error_compilacion"]
+
+
+def test_overfull_de_una_compilacion_obsoleta_o_parcial_no_se_cuenta(raiz):
+    proyecto(raiz)
+    estado(raiz, overfull=5)
+    pdf = con_pdf(raiz)
+    assert "overfull" in tipos(server.api_antes_entregar(), "revisar")
+    t = (raiz / "build" / "status.json").stat().st_mtime
+    os.utime(raiz / "cap1.tex", (t + 60, t + 60))
+    assert "overfull" not in tipos(server.api_antes_entregar(), "revisar")
+    os.utime(raiz / "cap1.tex", (t - 60, t - 60))
+    poner(raiz, "build/ultimo_ok.json", json.dumps({"fecha": "x", "paginas": 3, "solo": "capitulos/01_a"}))
+    r = server.api_antes_entregar()
+    assert "overfull" not in tipos(r, "revisar") and "pdf_parcial" in tipos(r, "informacion")
+    assert any("No se cuentan" in x["mensaje"] for x in r["informacion"])

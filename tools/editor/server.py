@@ -1488,35 +1488,50 @@ def api_check_refs():
                                            "mensaje": (err or out)[-1000:]}]}
 
 
-def _pdf_al_dia(fuentes_rel):
-    """-> (hay_pdf, desactualizado): el PDF existe / alguna fuente (.tex o .bib) es mas nueva que el."""
-    try:
-        t_pdf = mtime_of(pdf_visible())
-    except (ApiError, OSError):
-        return False, False
+def _mtime_fuentes(fuentes_rel):
+    """El mtime mas reciente de las fuentes (.tex y .bib) que existen; 0 si ninguna."""
+    t = 0
     for rel in fuentes_rel:
         try:
-            if mtime_of(safe_rel(rel)) > t_pdf:
-                return True, True
+            t = max(t, mtime_of(safe_rel(rel)))
         except (ApiError, OSError):
             pass
-    return True, False
+    return t
 
 
 def _estado_ultima_build():
-    """build/status.json: lo que dejo la ultima compilacion (build.py lo escribe siempre). None si no hay."""
+    """build/status.json: lo que dejo la ultima compilacion (build.py lo escribe siempre).
+    -> (datos, mtime) o (None, 0) si no existe o no es un objeto JSON."""
+    f = ROOT / "build" / "status.json"
     try:
-        r = json.loads((ROOT / "build" / "status.json").read_text(encoding="utf-8"))
-        return r if isinstance(r, dict) else None
+        r = json.loads(f.read_text(encoding="utf-8"))
+        return (r, mtime_of(f)) if isinstance(r, dict) else (None, 0)
     except (OSError, ValueError):
-        return None
+        return None, 0
+
+
+def _lista_de_dicts(x):
+    return [d for d in x if isinstance(d, dict)] if isinstance(x, list) else []
+
+
+def _cadenas(x):
+    return [c for c in x if isinstance(c, str)] if isinstance(x, list) else []
+
+
+def _texto(x):
+    return x if isinstance(x, str) else ("" if x is None else str(x))
+
+
+def _entero(x, minimo=0):
+    return x if isinstance(x, int) and not isinstance(x, bool) and x >= minimo else minimo
 
 
 def api_antes_entregar():
     """Revision antes de entregar: bloqueantes, cosas que revisar e informacion.
-    -> {ok, bloqueantes, revisar, informacion, resumen}; cada elemento es {fichero, linea, mensaje, tipo}."""
+    -> {ok, bloqueantes, revisar, informacion, resumen}; cada elemento es {fichero, linea, mensaje, tipo}.
+    Los datos de build/ y de check_refs pueden venir mal formados: nunca debe dar un 500 por eso."""
     def item(tipo, mensaje, fichero="", linea=0):
-        return {"fichero": fichero, "linea": linea, "mensaje": mensaje, "tipo": tipo}
+        return {"fichero": _texto(fichero), "linea": _entero(linea), "mensaje": _texto(mensaje), "tipo": tipo}
 
     rc, out, err = py_tool("check_refs.py", "--json", "--entregar", timeout=120)
     try:
@@ -1524,48 +1539,71 @@ def api_antes_entregar():
     except ValueError:
         refs = None
     bloqueantes, revisar, informacion = [], [], []
-    if refs is None:
-        bloqueantes.append(item("herramienta", "No se pudieron comprobar las referencias: " + ((err or out)[-500:] or "sin detalles")))
+    if not isinstance(refs, dict):
+        if refs is None:
+            bloqueantes.append(item("herramienta", "No se pudieron comprobar las referencias: " + ((err or out)[-500:] or "sin detalles")))
         refs = {}
-    for p in refs.get("problemas") or []:   # include, bib, main, cita_inexistente, ref_rota, label_duplicado, sigla_indefinida
-        bloqueantes.append(item(p.get("tipo", ""), p.get("mensaje", ""), p.get("fichero", ""), p.get("linea", 0)))
+    for p in _lista_de_dicts(refs.get("problemas")):   # include, bib, main, cita_inexistente, ref_rota, label_duplicado, sigla_indefinida
+        bloqueantes.append(item(_texto(p.get("tipo")), p.get("mensaje"), p.get("fichero"), p.get("linea")))
+    tex = _cadenas(refs.get("ficheros"))
+    fuentes = tex + _cadenas(refs.get("bibs"))
 
-    st = _estado_ultima_build()
+    pdf = info_pdf()
+    pdf = pdf if isinstance(pdf, dict) else {}
+    solo = pdf.get("solo") if isinstance(pdf.get("solo"), str) and pdf.get("solo") else None
+    st, t_st = _estado_ultima_build()
+    t_fuentes = _mtime_fuentes(fuentes)
+    obsoleta = st is not None and t_st < t_fuentes   # se ha editado algo despues de compilar
     if st is None:
         informacion.append(item("sin_compilar", "Todavía no hay una compilación reciente: compila antes de entregar."))
     else:
+        errores = _lista_de_dicts(st.get("errores"))
         if not st.get("ok"):
-            for e in st.get("errores") or []:
-                bloqueantes.append(item("error_compilacion", e.get("mensaje", ""), e.get("fichero", ""), e.get("linea", 0)))
-            if not st.get("errores"):
-                bloqueantes.append(item("error_compilacion", "La última compilación falló."))
-        elif st.get("overfull"):
+            if obsoleta:   # los errores pueden estar ya corregidos: no bloquean, hay que compilar de nuevo
+                informacion.append(item("compilacion_obsoleta", "La última compilación (anterior a tus cambios) falló: "
+                                        "compila de nuevo para comprobar si sigue habiendo errores."))
+                for e in errores:
+                    informacion.append(item("error_compilacion_antiguo", e.get("mensaje"), e.get("fichero"), e.get("linea")))
+            else:
+                for e in errores:
+                    bloqueantes.append(item("error_compilacion", e.get("mensaje"), e.get("fichero"), e.get("linea")))
+                if not errores:
+                    bloqueantes.append(item("error_compilacion", "La última compilación falló."))
+        elif solo:
+            informacion.append(item("pdf_parcial", f"La última compilación es solo de {solo.split('/')[-1]}: compila el documento "
+                                    "completo antes de entregar. No se cuentan sus líneas desbordadas."))
+        elif _entero(st.get("overfull")) and not obsoleta:
             n = st["overfull"]
             revisar.append(item("overfull", f"{n} {'línea desbordada' if n == 1 else 'líneas desbordadas'} (overfull) en la última compilación."))
 
-    for rel in refs.get("ficheros") or []:   # pendientes: solo en los ficheros que forman el documento
+    for rel in tex:   # pendientes: solo en los ficheros del documento
         try:
             texto = decode(safe_rel(rel).read_bytes())
         except (ApiError, OSError):
             continue
         for t in extraer_todos(texto, rel):
             revisar.append(item("pendiente", ("Pendiente: " if t["tipo"] == "todo" else "") + t["texto"], rel, t["linea"]))
-    for p in refs.get("caracteres_invisibles") or []:
-        revisar.append(item("caracter_invisible", p["mensaje"], p["fichero"], p["linea"]))
+    for p in _lista_de_dicts(refs.get("caracteres_invisibles")):
+        revisar.append(item("caracter_invisible", p.get("mensaje"), p.get("fichero"), p.get("linea")))
 
-    for p in refs.get("labels_sin_usar") or []:
-        informacion.append(item("label_sin_usar", p["mensaje"], p["fichero"], p["linea"]))
-    pdf = info_pdf() or {}
-    paginas = pdf.get("paginas") or (st or {}).get("paginas")
+    for p in _lista_de_dicts(refs.get("labels_sin_usar")):
+        informacion.append(item("label_sin_usar", p.get("mensaje"), p.get("fichero"), p.get("linea")))
+    paginas = _entero(pdf.get("paginas"), 0) or _entero((st or {}).get("paginas"), 0)
     if paginas:
         informacion.append(item("paginas", f"El PDF tiene {paginas} {'página' if paginas == 1 else 'páginas'}."))
-    hay_pdf, viejo = _pdf_al_dia((refs.get("ficheros") or []) + (refs.get("bibs") or []))
+    hay_pdf = False
+    viejo = False
+    try:
+        t_pdf = mtime_of(pdf_visible())
+        hay_pdf, viejo = True, t_fuentes > t_pdf
+    except (ApiError, OSError):
+        pass
     if not hay_pdf:
         informacion.append(item("pdf_inexistente", "No hay PDF: compila antes de entregar."))
     elif viejo:
         informacion.append(item("pdf_desactualizado", "El PDF es anterior a los últimos cambios en el texto o la bibliografía: compila antes de entregar."))
-    if pdf.get("solo"):
-        informacion.append(item("pdf_parcial", f"El PDF es solo de {pdf['solo'].split('/')[-1]}: compila el documento completo antes de entregar."))
+    if solo and hay_pdf and not (st is not None and st.get("ok")):
+        informacion.append(item("pdf_parcial", f"El PDF es solo de {solo.split('/')[-1]}: compila el documento completo antes de entregar."))
     return {"ok": not bloqueantes, "bloqueantes": bloqueantes, "revisar": revisar, "informacion": informacion,
             "resumen": {"bloqueantes": len(bloqueantes), "revisar": len(revisar), "informacion": len(informacion),
                         "compilado": st is not None, "pdf_desactualizado": viejo or not hay_pdf, "paginas": paginas}}

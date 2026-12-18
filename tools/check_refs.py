@@ -182,18 +182,38 @@ def check(main, bibs):
 
 # ---- "Antes de entregar": comprobaciones extra, solo con --entregar (check() no cambia)
 RE_HYPERREF = re.compile(r"\\hyperref\s*\[([^\]]*)\]")
+# Otras formas de referenciar un label que check() no mira: solo cuentan como uso para labels_sin_usar
+RE_REF_EXTRA = re.compile(
+    r"\\(?:labelcref|namecref|nameCref|lcnamecref|autopageref|subref)\*?\s*\{([^}]*)\}"
+    r"|\\vpageref\*?(?:\s*\[[^\]]*\]){0,2}\s*\{([^}]*)\}")
+RE_REFRANGE_EXTRA = re.compile(r"\\vrefrange\*?(?:\s*\[[^\]]*\])?\s*\{([^}]*)\}\s*\{([^}]*)\}")
 
-# Caracteres que no se ven y suelen colarse al copiar y pegar: nombre para el mensaje
+# Caracteres que no se ven y suelen colarse al copiar y pegar: nombre para el mensaje.
+# U+00A0 (espacio duro) queda fuera a proposito: en LaTeX es legitimo y se usa a menudo.
 INVISIBLES = {
     "\u200b": "espacio de ancho cero",
     "\u200c": "separador de ancho cero",
     "\u200d": "unidor de ancho cero",
     "\u2060": "unidor de palabras",
     "\u00ad": "guion blando",
+    "\ufffd": "caracter de sustitucion, probable codificacion incorrecta",
+    "\u200e": "marca de izquierda a derecha",
+    "\u200f": "marca de derecha a izquierda",
+    "\u202a": "incrustacion de izquierda a derecha",
+    "\u202b": "incrustacion de derecha a izquierda",
+    "\u202c": "fin de formato direccional",
+    "\u202d": "forzado de izquierda a derecha",
+    "\u202e": "forzado de derecha a izquierda",
+    "\u2066": "aislamiento de izquierda a derecha",
+    "\u2067": "aislamiento de derecha a izquierda",
+    "\u2068": "aislamiento de primer fuerte",
+    "\u2069": "fin de aislamiento direccional",
+    "\u2028": "separador de linea",
+    "\u2029": "separador de parrafo",
 }
 MAX_INVISIBLES = 200
 # Los de INVISIBLES, el U+FEFF y los de control salvo tabulador, salto de linea y retorno
-RE_RAROS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200d\u2060\u00ad\ufeff]")
+RE_RAROS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060\u2066-\u2069\u00ad\ufeff\ufffd]")
 
 
 def labels_sin_usar(main):
@@ -213,6 +233,10 @@ def labels_sin_usar(main):
             usados.update(keys(m.group(1)) + keys(m.group(2)))
         for m in RE_HYPERREF.finditer(text):
             usados.update(keys(m.group(1)))
+        for m in RE_REF_EXTRA.finditer(text):
+            usados.update(keys(m.group(1) or m.group(2) or ""))
+        for m in RE_REFRANGE_EXTRA.finditer(text):
+            usados.update(keys(m.group(1)) + keys(m.group(2)))
     vistos, res = set(), []
     for lab, f, line in labels:
         if lab in usados or lab in vistos:   # el duplicado ya lo avisa check()
