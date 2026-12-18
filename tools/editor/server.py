@@ -50,6 +50,7 @@ import historial  # noqa: E402
 import importar_zip  # noqa: E402
 import motor  # noqa: E402
 import proyectos  # noqa: E402
+import reemplazar  # noqa: E402
 import synctex  # noqa: E402
 
 CONFIG = HERE / "config.json"
@@ -720,9 +721,10 @@ def api_definicion(q):
     raise ApiError(404, f"La cita '{clave}' no está en el .bib" if tipo == "cita" else f"No hay ningún \\label{{{clave}}}")
 
 
-def buscar_en_texto(texto, patron, rel, res, limite=MAX_BUSQUEDA):
+def buscar_en_texto(texto, patron, rel, res, limite=MAX_BUSQUEDA, partes=None):
     """Anade a res los resultados {fichero, linea, col, len, texto, desde, recortado} de un texto. Col 1-based;
-    texto es el trozo de la linea que empieza en «desde» (0-based)."""
+    texto es el trozo de la linea que empieza en «desde» (0-based).
+    partes (de reemplazar.plantilla): cada resultado lleva ademas «nuevo», lo que quedaria tras reemplazarlo."""
     for n, linea in enumerate(texto.split("\n"), 1):
         for m in patron.finditer(linea):
             if m.end() == m.start():
@@ -731,6 +733,8 @@ def buscar_en_texto(texto, patron, rel, res, limite=MAX_BUSQUEDA):
             res.append({"fichero": rel, "linea": n, "col": m.start() + 1, "len": m.end() - m.start(),
                         "texto": linea[desde:desde + MAX_TROZO], "desde": desde,
                         "recortado": desde + MAX_TROZO < len(linea)})
+            if partes is not None:
+                res[-1]["nuevo"] = reemplazar.expandir(partes, m)[:MAX_NUEVO]
             if len(res) >= limite:
                 return True
     return False
@@ -746,8 +750,14 @@ def api_search(q):
         patron = re.compile(texto if es_re else re.escape(texto), 0 if mayus else re.I)
     except re.error as e:
         raise ApiError(400, f"expresion regular no valida: {e}")
+    por = q.get("por", [None])[0]   # con «por», cada resultado incluye «nuevo» para la vista previa del reemplazo
+    try:
+        partes = None if por is None else reemplazar.plantilla(por, es_re, patron.groups)
+    except ValueError as e:
+        raise ApiError(400, str(e))
     if es_re:   # una expresion costosa no se puede interrumpir dentro de este proceso
-        datos = {"patron": texto, "flags": int(patron.flags), "ficheros": [[r, str(x)] for r, x in tex_proyecto()]}
+        datos = {"patron": texto, "flags": int(patron.flags), "por": por,
+                 "ficheros": [[r, str(x)] for r, x in tex_proyecto()]}
         rc, out, err = run_proc([sys.executable, str(HERE / "buscar_re.py")], MAX_SEG_RE, input=json.dumps(datos),
                                 vincular=True)
         if rc != 0:
@@ -760,9 +770,219 @@ def api_search(q):
             t = decode(f.read_bytes())
         except OSError:
             continue
-        if buscar_en_texto(t, patron, rel, res):
+        if buscar_en_texto(t, patron, rel, res, partes=None if por is None else [por]):
             break
     return res
+
+
+# ------------------------------------------------------------ reemplazar en el proyecto
+MAX_NUEVO = 200   # largo del texto nuevo que se muestra en la vista previa
+DESHACER_BIN = re.compile(r"[0-9a-f]{1,32}_\d{1,4}\.bin")
+
+
+def carpeta_deshacer():
+    """Del ultimo reemplazo de este proyecto: ultimo.json y los bytes de antes. Junto a las copias automaticas."""
+    return copias_proyecto() / ".reemplazo"
+
+
+def leer_deshacer():
+    try:
+        r = json.loads((carpeta_deshacer() / "ultimo.json").read_text(encoding="utf-8"))
+        return r if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("ficheros"), list) else None
+    except (OSError, ValueError):
+        return None
+
+
+def limpiar_deshacer(conservar=()):
+    """Borra de la carpeta de deshacer lo que no se conserva: solo ultimo.json y los .bin que crea este codigo."""
+    d = carpeta_deshacer()
+    if not d.is_dir():
+        return
+    for f in d.iterdir():
+        if f.is_file() and f.name not in conservar and (f.name == "ultimo.json" or DESHACER_BIN.fullmatch(f.name)):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+
+
+def guardar_deshacer(ident, ficheros):
+    """El registro sustituye al del reemplazo anterior, cuyos .bin se borran. Los .bin ya estan escritos."""
+    write_atomic(carpeta_deshacer() / "ultimo.json", json.dumps({"id": ident, "ficheros": ficheros}).encode("utf-8"))
+    limpiar_deshacer({"ultimo.json", *(f["antes"] for f in ficheros)})
+
+
+def _calcular_reemplazos(patron, es_re, por, tareas):
+    """-> {k: texto nuevo o None}. Con regex, en un proceso con limite de tiempo."""
+    if not es_re:
+        return dict(reemplazar.resolver(patron, [por], tareas))
+    datos = {"patron": patron.pattern, "flags": int(patron.flags), "por": por, "tareas": tareas}
+    rc, out, err = run_proc([sys.executable, str(HERE / "reemplazar_re.py")], MAX_SEG_RE, input=json.dumps(datos),
+                            vincular=True)
+    if rc != 0:
+        raise ApiError(400, "La expresión regular tarda demasiado. Prueba con una más sencilla." if "TIMEOUT" in err
+                       else "El reemplazo falló: " + err.strip()[-300:])
+    return dict(json.loads(out))
+
+
+def _entero(x):
+    return isinstance(x, int) and not isinstance(x, bool) and x >= 1
+
+
+def api_reemplazar(b):
+    """Cambia las coincidencias elegidas, tras comprobar que siguen donde las vio la busqueda."""
+    texto, por, items = b.get("q"), b.get("por"), b.get("items")
+    if not isinstance(texto, str) or not texto:
+        raise ApiError(400, "consulta vacia")
+    if not isinstance(por, str):
+        raise ApiError(400, "falta el texto de reemplazo")
+    if not isinstance(items, list) or not items:
+        raise ApiError(400, "no hay nada que reemplazar")
+    if len(items) > MAX_BUSQUEDA:
+        raise ApiError(400, f"Demasiadas coincidencias (máximo {MAX_BUSQUEDA}). Afina la búsqueda.")
+    es_re = b.get("re") is True
+    por = por.replace("\r\n", "\n")
+    try:
+        patron = re.compile(texto if es_re else re.escape(texto), 0 if b.get("mayus") is True else re.I)
+        reemplazar.plantilla(por, es_re, patron.groups)
+    except re.error as e:
+        raise ApiError(400, f"expresion regular no valida: {e}")
+    except ValueError as e:
+        raise ApiError(400, str(e))
+    permitidos = {r.lower(): r for r, _ in tex_proyecto()}
+    por_fichero = {}
+    for it in items:
+        if not (isinstance(it, dict) and isinstance(it.get("fichero"), str) and isinstance(it.get("texto_coincidencia"), str)
+                and it["texto_coincidencia"] and all(_entero(it.get(k)) for k in ("linea", "col", "len"))):
+            raise ApiError(400, "coincidencia no válida")
+        rel = rel_of(safe_rel(it["fichero"]))
+        if rel.lower() not in permitidos:
+            raise ApiError(400, f"{it['fichero']} no es un fichero .tex del proyecto")
+        por_fichero.setdefault(permitidos[rel.lower()], []).append(dict(it, fichero=permitidos[rel.lower()]))
+    return con_ficheros(_reemplazar, patron, es_re, por, por_fichero)
+
+
+def _reemplazar(patron, es_re, por, por_fichero):
+    saltados, tareas, leidos, k = [], [], {}, 0
+
+    def saltar(it, motivo):
+        saltados.append({"fichero": it["fichero"], "linea": it["linea"], "motivo": motivo})
+    for rel, its in por_fichero.items():
+        try:
+            raw = safe_rel(rel).read_bytes()
+            raw.decode("utf-8")
+        except OSError:
+            for it in its:
+                saltar(it, "no se pudo leer el fichero")
+            continue
+        except UnicodeDecodeError:
+            for it in its:
+                saltar(it, "no está en UTF-8: ábrelo en el editor y conviértelo antes")
+            continue
+        lineas, vistos, validos = decode(raw).split("\n"), set(), []
+        for it in sorted(its, key=lambda x: (x["linea"], x["col"])):
+            if (it["linea"], it["col"]) in vistos:
+                continue   # repetida
+            vistos.add((it["linea"], it["col"]))
+            a = it["col"] - 1
+            if it["linea"] > len(lineas) or len(it["texto_coincidencia"]) != it["len"] \
+                    or lineas[it["linea"] - 1][a:a + it["len"]] != it["texto_coincidencia"]:
+                saltar(it, "cambió desde la búsqueda")
+                continue
+            validos.append((k, it))
+            tareas.append({"k": k, "linea": lineas[it["linea"] - 1], "col": it["col"], "len": it["len"]})
+            k += 1
+        leidos[rel] = (raw, lineas, validos)
+    nuevos = _calcular_reemplazos(patron, es_re, por, tareas) if tareas else {}
+    ident = format(time.time_ns(), "x")
+    cambiados, registro = [], []
+    for rel, (raw, lineas, validos) in leidos.items():
+        n, izq = 0, {}   # izq: linea -> donde empieza lo ya cambiado; se va de derecha a izquierda
+        for kk, it in sorted(validos, key=lambda x: (x[1]["linea"], -x[1]["col"])):
+            nuevo, a = nuevos.get(kk), it["col"] - 1
+            if nuevo is None:
+                saltar(it, "cambió desde la búsqueda")
+            elif a + it["len"] > izq.get(it["linea"], 1 << 60):
+                saltar(it, "se solapa con otra coincidencia")
+            else:
+                i = it["linea"] - 1
+                lineas[i] = lineas[i][:a] + nuevo + lineas[i][a + it["len"]:]
+                izq[it["linea"]] = a
+                n += 1
+        if not n:
+            continue
+        data = codificar("\n".join(lineas), raw)
+        if data == raw:   # p. ej. reemplazar algo por lo mismo
+            cambiados.append({"fichero": rel, "n": n})
+            continue
+        nombre = f"{ident}_{len(registro)}.bin"
+        try:
+            # antes de tocar el fichero: copia en el historial y los bytes de antes para deshacer
+            historial.copiar(copias_proyecto(), rel, raw, True,
+                             cada=ajuste("historial_cada"), recientes=ajuste("historial_copias"))
+            carpeta_deshacer().mkdir(parents=True, exist_ok=True)
+            write_atomic(carpeta_deshacer() / nombre, raw)
+            write_atomic(safe_rel(rel), data)
+        except (OSError, ValueError) as e:
+            for _, it in validos:
+                saltar(it, f"no se pudo guardar: {e}")
+            continue
+        registro.append({"fichero": rel, "antes": nombre, "despues": sha(data)})
+        cambiados.append({"fichero": rel, "n": n})
+    try:
+        if registro:
+            guardar_deshacer(ident, registro)
+        else:
+            ident = None
+            previo = leer_deshacer()
+            limpiar_deshacer({"ultimo.json", *(f.get("antes") for f in (previo or {}).get("ficheros", []))})
+    except OSError:
+        ident = None   # reemplazado, pero sin poder deshacerlo desde aqui: quedan las copias del historial
+    return {"ok": True, "cambiados": cambiados, "saltados": saltados, "deshacer_id": ident}
+
+
+def api_reemplazar_deshacer(b):
+    ident = b.get("deshacer_id")
+    if not isinstance(ident, str) or not ident:
+        raise ApiError(400, "falta deshacer_id")
+    return con_ficheros(_deshacer, ident)
+
+
+def _deshacer(ident):
+    """Devuelve cada fichero a como estaba, solo si sigue como lo dejo el reemplazo."""
+    reg = leer_deshacer()
+    if not reg or reg["id"] != ident:
+        raise ApiError(404, "Ya no se puede deshacer ese reemplazo.")
+    restaurados, saltados = [], []
+    for f in reg["ficheros"]:
+        try:
+            rel, antes = f["fichero"], f["antes"]
+            if not DESHACER_BIN.fullmatch(antes):
+                raise ValueError
+            full = safe_rel(rel)
+            if full.suffix.lower() != ".tex":
+                raise ValueError
+        except (KeyError, TypeError, ValueError, ApiError):
+            continue   # registro estropeado: no se toca nada fuera de lo previsto
+        try:
+            actual = full.read_bytes()
+        except OSError:
+            saltados.append({"fichero": rel, "motivo": "ya no existe"})
+            continue
+        if sha(actual) != f.get("despues"):
+            saltados.append({"fichero": rel, "motivo": "modificado después del reemplazo"})
+            continue
+        try:
+            previo = (carpeta_deshacer() / antes).read_bytes()
+            historial.copiar(copias_proyecto(), rel, actual, True,
+                             cada=ajuste("historial_cada"), recientes=ajuste("historial_copias"))
+            write_atomic(full, previo)
+        except (OSError, ValueError) as e:
+            saltados.append({"fichero": rel, "motivo": f"no se pudo restaurar: {e}"})
+            continue
+        restaurados.append({"fichero": rel})
+    limpiar_deshacer()
+    return {"ok": True, "restaurados": restaurados, "saltados": saltados}
 
 
 RE_TODO_CMD = re.compile(r"\\(?:todo|TODO)\b")
@@ -2289,6 +2509,8 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/file": lambda: api_file_post(b),
                 "/api/respaldo": lambda: api_respaldo(b),
                 "/api/copia": lambda: api_copia(b),
+                "/api/reemplazar": lambda: api_reemplazar(b),
+                "/api/reemplazar_deshacer": lambda: api_reemplazar_deshacer(b),
                 "/api/fichero_nuevo": lambda: api_fichero_nuevo(b),
                 "/api/renombrar": lambda: api_renombrar(b),
                 "/api/motor": lambda: api_motor(b),
