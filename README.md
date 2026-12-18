@@ -225,6 +225,7 @@ F1 los muestra todos dentro de la aplicación.
 | Ctrl+J | Ver en el PDF la línea del cursor |
 | Ctrl+B / Ctrl+I | Negrita / cursiva |
 | F12 o Ctrl+clic | Ir a la definición de la etiqueta, la cita o el fichero |
+| Mayús+F2 | Renombrar la label, la cita o la sigla bajo el cursor |
 | Ctrl+F / Ctrl+H | Buscar / reemplazar |
 | Ctrl+Mayús+F | Buscar en el proyecto |
 | F8 | Ir al error siguiente |

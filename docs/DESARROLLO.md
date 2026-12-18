@@ -40,6 +40,7 @@ Las herramientas se ejecutan como procesos aparte. Si se cierra el servidor dura
 | `tools\editor\synctex.py` | Correspondencia entre el PDF y el código |
 | `tools\editor\buscar_re.py` | Búsqueda con expresiones regulares, con límite de tiempo |
 | `tools\editor\reemplazar.py`, `reemplazar_re.py` | Reemplazo en el proyecto: texto de reemplazo y comprobación de cada coincidencia. Con expresiones regulares corre en un proceso aparte, con límite de tiempo |
+| `tools\editor\renombrar.py` | Renombrar labels, citas y siglas: dónde está cada clave (con las expresiones de `check_refs.py`, comentarios incluidos) y qué nombres valen. La escritura la hace el mismo núcleo que el reemplazo (`_escribir_ediciones` en `server.py`) y comparten el deshacer |
 | `tools\editor\chat.py` | Chat: lanza el programa oficial `claude` con la sesión de cada usuario |
 | `tools\editor\asistente\CLAUDE.md` | Instrucciones del chat, que `chat.py` envía en cada mensaje |
 | `tools\editor\plantillas\basico\` | Plantilla «Documento básico» |
@@ -52,7 +53,7 @@ La aplicación crea estos ficheros, que git ignora:
 |---|---|
 | `tools\editor\config.json` | Proyectos recientes, plantillas propias, intérprete para las figuras y carpeta de las copias de seguridad |
 | `tools\editor\.copias\` | Copias automáticas del historial |
-| `tools\editor\.copias\<proyecto>\.reemplazo\` | Lo necesario para deshacer el último reemplazo: `ultimo.json` y los bytes de antes de cada fichero |
+| `tools\editor\.copias\<proyecto>\.reemplazo\` | Lo necesario para deshacer el último reemplazo o renombrado de una clave: `ultimo.json` y los bytes de antes de cada fichero |
 | `tools\editor\.respaldos\` | Versiones descartadas en un conflicto o una conversión (200 últimas) |
 | `build\`, en cada proyecto | Resultado de la compilación. `ultimo_ok.pdf` es el último PDF completo |
 
@@ -96,7 +97,7 @@ py tools\csv2booktabs.py datos.csv -o tabla.tex --label tab:datos
 - Se comprueban las cabeceras `Host` y `Origin`, para que otra página web no pueda usar la API.
 - Las rutas se limitan al proyecto abierto, y `.git` no es accesible.
 - Cada petición indica su proyecto. Una pestaña de un proyecto anterior se rechaza con un 412 y no escribe nada.
-- El reemplazo solo toca los `.tex` que recorre la búsqueda (`tex_proyecto()`, más `safe_rel()`), comprueba cada coincidencia en el servidor antes de escribirla, copia el fichero al historial antes de cambiarlo y guarda el contenido anterior para deshacer, que solo restaura si el fichero sigue con el hash que dejó el reemplazo.
+- El reemplazo, y con él el renombrado de claves (`/api/renombrar_clave_previa` y `/api/renombrar_clave`; `/api/renombrar` es el de ficheros), solo toca los `.tex` que recorre la búsqueda (`tex_proyecto()`, más `safe_rel()`), comprueba cada coincidencia en el servidor antes de escribirla, copia el fichero al historial antes de cambiarlo y guarda el contenido anterior para deshacer, que solo restaura si el fichero sigue con el hash que dejó el reemplazo.
 - La aplicación no usa servicios externos, salvo el chat si el usuario inicia sesión en él.
 
 ### ZIP de proyectos

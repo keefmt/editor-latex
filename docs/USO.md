@@ -43,6 +43,7 @@ En los demás proyectos se listan todos los `.tex` y `.bib`, sin una estructura 
 - **Pendientes.** La pestaña recoge los `\todo{…}`, los `% TODO` y los `% FIXME` de todo el proyecto, agrupados por fichero; un clic lleva a la línea. Para indicar de quién es cada uno, escribe `% TODO(Ana): texto`, `% FIXME(Ana) texto` o `\todo[author=Ana]{texto}` (con llaves si el nombre lleva espacios: `author={Ana López}`). Si hay autores, un selector encima de la lista filtra por uno de ellos o por «Sin autor», y el contador dice «N de M pendientes»; la insignia de la pestaña cuenta siempre todos. **Exportar**, en la cabecera de la pestaña (o «Exportar pendientes (TODOs)» en Ctrl+K), muestra la lista filtrada con fichero, línea, autor y texto, y permite **Copiar como texto** o **Imprimir o guardar PDF**; si el navegador bloquea la ventana de impresión, permite las ventanas emergentes para la aplicación.
 - **Nuevo capítulo…** o **Nuevo fichero…**, al final de la lista, crea el fichero y lo añade al documento principal.
 - F2 o el lápiz cambia el nombre de un fichero y actualiza los `\include` e `\input` que lo usan.
+- Mayús+F2, con el cursor en una clave, la renombra en todo el proyecto: ver «Renombrar labels, citas y siglas».
 - La aplicación no borra ficheros del documento.
 
 Un fichero que no esté en UTF-8 se abre en solo lectura, con un botón para convertirlo.
@@ -86,6 +87,24 @@ Seguridad:
 - Una expresión regular que tarda demasiado se corta, como en la búsqueda.
 
 **Deshacer el reemplazo** aparece bajo el resumen y devuelve cada fichero a como estaba. Solo se deshace el último reemplazo, y un fichero que hayas modificado después se deja como está (se avisa). Si un fichero no se puede restaurar por un fallo pasajero (por ejemplo, otro programa lo tiene abierto), el botón sigue ahí para reintentarlo con ese fichero; los que hayas modificado después se descartan y no se vuelven a ofrecer. El botón se quita al hacer otro reemplazo, al deshacer o al cambiar de proyecto.
+
+### Renombrar labels, citas y siglas
+
+Pon el cursor sobre la clave de un `\label{…}`, de una referencia (`\ref`, `\cref`, `\eqref`, `\crefrange`, `\labelcref`, `\hyperref[…]`…), de una cita (`\cite`, `\textcite`, `\nocite`…) o de una sigla (`\gls`, `\acrshort`…, o la clave de `\newacronym` y `\newglossaryentry`) y pulsa **Mayús+F2** (o Ctrl+K, «Renombrar la clave bajo el cursor»). F2 sin Mayús sigue cambiando el nombre del fichero en la lista de ficheros. Si el cursor no está sobre una clave, sale un aviso.
+
+El diálogo muestra el tipo (label, cita o sigla), el nombre actual, un campo para el nombre nuevo y la lista de apariciones agrupadas por fichero, con la línea y el cambio (lo viejo tachado, lo nuevo subrayado). El botón dice **Renombrar N apariciones en M ficheros**; se renombra todo, sin elegir una por una.
+
+- **Labels.** Se cambian el `\label` y todas las referencias de los `.tex` del proyecto, cada clave de una lista por separado y los dos extremos de un rango. Se rechaza un nombre que ya sea un label del proyecto.
+- **Citas.** Solo se cambian los `.tex`; el `.bib` no se toca. La clave nueva debería existir en el `.bib` (o en un `\bibitem`): si no, el diálogo lo avisa y pide marcar una casilla para continuar. `\nocite{*}` no se toca.
+- **Siglas.** Se cambia la clave de `\newacronym` o `\newglossaryentry` (en la tesis, `glosario/siglas.tex`) y todos los `\gls`, `\acrshort`… Se rechaza un nombre que ya sea una sigla.
+- **Nombre nuevo.** No puede estar vacío, tener espacios ni ninguno de `, { } # % \`, ni ser igual al actual. Las claves con `#` (dentro de definiciones de macros) no se tocan.
+- **Comentarios.** Las apariciones dentro de un comentario `%` también se cambian y se marcan «(comentario)», para que no quede el nombre viejo en ningún sitio.
+- Antes de escribir se guardan los documentos abiertos con cambios (si alguno falla, no se hace nada) y el servidor vuelve a comprobar cada aparición, con las mismas garantías que el reemplazo: copia en **Historial** antes de escribir, se conservan BOM y finales de línea, los ficheros que no están en UTF-8 no se tocan. Si alguna aparición se salta porque el fichero cambió desde la vista previa, un aviso lo dice sin rodeos: un renombrado a medias deja referencias rotas.
+- Después se recargan los documentos abiertos, las listas de labels y citas y el diagnóstico de referencias.
+
+**Deshacer el renombrado** aparece en la pestaña **Buscar**, que se abre al terminar. Renombrar y reemplazar comparten un único «deshacer»: hacer uno nuevo quita la posibilidad de deshacer el anterior, y un fichero modificado después se deja como está.
+
+Límite conocido: las referencias escritas con una macro propia (por ejemplo `\figref{x}`) no se reconocen y no se renombran; el diagnóstico de referencias las subrayará después.
 
 ### Vista previa de ecuaciones
 
@@ -343,6 +362,7 @@ Es una copia para leer o comentar: los cambios hechos en Word no vuelven al LaTe
 | Ctrl+Mayús+F | Buscar en el proyecto (el botón de las dos flechas añade el reemplazo) |
 | Ctrl+B / Ctrl+I | Negrita / cursiva en la selección; al repetir se quita |
 | F12 o Ctrl+clic | Abrir la tabla, la etiqueta, la cita o el fichero que hay bajo el cursor |
+| Mayús+F2 | Renombrar la label, la cita o la sigla que hay bajo el cursor |
 | Tab | Tras insertar una figura, pasar del pie a la etiqueta |
 | Ctrl+/ | Comentar o descomentar |
 | Ctrl+Q | Plegar o desplegar |

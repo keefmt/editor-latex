@@ -1010,4 +1010,62 @@ module.exports = [
     await b.ev("(()=>{const c=window.__editor.cm;c.replaceRange('\\n'.repeat(20001)+'\\\\ref{nada}',{line:c.lastLine(),ch:1e6});return 1})()");
     await b.espera("document.getElementById('estado-refs').textContent==='Diagnóstico de referencias desactivado: fichero muy largo'&&!document.querySelector('.CodeMirror .diag-ref')", 'el aviso de fichero largo');
   }],
+  ['Renombrar una clave con Mayús+F2: vista previa con el comentario, dos ficheros, documento al día, diagnóstico limpio y deshacer; F2 sigue cambiando el nombre del fichero', async (b, e) => {
+    const O1 = e.leer(C1), O2 = e.leer(C2);
+    await b.fichero(C1);
+    await b.espera('!!window.__editor.state.completions.labels_donde', 'las listas del servidor');
+    // sin una clave bajo el cursor solo hay un aviso
+    await b.ev("(()=>{const c=window.__editor.cm;c.focus();c.setCursor({line:0,ch:0});return 1})()");
+    await b.tecla('F2', 8);
+    await b.espera("/Pon el cursor en una clave/.test(document.getElementById('mensaje').textContent)", 'el aviso');
+    assert.equal(await b.dialogo(), null);
+    // el cursor dentro de \ref{ch:riego}
+    await b.ev("(()=>{const c=window.__editor.cm;let l=0;for(;l<c.lineCount();l++)if(c.getLine(l).startsWith('Ver \\\\ref{'))break;c.focus();c.setCursor({line:l,ch:c.getLine(l).indexOf('ch:riego')+3});return 1})()");
+    await b.tecla('F2', 8);
+    await titulo(b, 'Renombrar label «ch:riego»');
+    await b.espera("document.querySelectorAll('#modal .rn-fila').length===4", 'las cuatro apariciones');
+    assert.equal(await b.ev("document.querySelectorAll('#modal .rn-fila del').length"), 4);
+    assert.equal(await b.ev("document.querySelectorAll('#modal .rn-com').length"), 1, 'solo el comentario va marcado');
+    assert.match(await b.ev("document.querySelector('#modal .rn-com').parentNode.textContent"), /\(comentario\)/);
+    assert.equal(await b.ev("document.getElementById('rn-nuevo').getAttribute('aria-describedby')"), 'rn-aviso');
+    assert.equal(await b.ev("document.activeElement.id"), 'rn-nuevo', 'el foco está en el campo');
+    assert.equal(await b.ev("document.querySelector('#modal-botones .primario').disabled"), true, 'sin nombre nuevo no se puede');
+    // nombres no válidos y que ya existen
+    await b.escribir('mal nombre');
+    await b.espera("/espacios/.test(document.getElementById('rn-aviso').textContent)", 'el aviso de espacios');
+    assert.equal(await b.ev("document.querySelector('#modal-botones .primario').disabled"), true);
+    await b.ev("(()=>{const i=document.getElementById('rn-nuevo');i.select();return 1})()");
+    await b.escribir('ch:huerto');
+    await b.espera("/Ya existe un/.test(document.getElementById('rn-aviso').textContent)", 'el aviso de que ya existe');
+    assert.equal(await b.ev("document.querySelector('#modal-botones .primario').disabled"), true);
+    await b.ev("(()=>{const i=document.getElementById('rn-nuevo');i.select();return 1})()");
+    await b.escribir('ch:agua');
+    await b.espera("document.querySelectorAll('#modal .rn-fila ins').length===4&&document.querySelector('#modal-botones .primario').textContent==='Renombrar 4 apariciones en 2 ficheros'&&!document.querySelector('#modal-botones .primario').disabled", 'la vista previa con el nombre nuevo');
+    assert.deepEqual(await b.ev("[...new Set([...document.querySelectorAll('#modal .rn-fila ins')].map((x) => x.textContent))]"), ['ch:agua']);
+    await b.tecla('Enter');
+    await b.espera("document.getElementById('modal-fondo').hidden", 'cerrar el diálogo');
+    const N1 = O1.replaceAll('ch:riego', 'ch:agua'), N2 = O2.replaceAll('ch:riego', 'ch:agua');
+    await b.espera("/ahora es «ch:agua»/.test(document.getElementById('buscar-estado').textContent)", 'el resumen');
+    assert.equal(e.leer(C1), N1); assert.equal(e.leer(C2), N2);
+    assert.ok(!e.leer(C1).includes('ch:riego') && !e.leer(C2).includes('ch:riego'), 'no queda la clave vieja ni en el comentario');
+    assert.ok((await b.texto()).includes('\\ref{ch:agua}'), 'el documento a la vista se ha recargado');
+    assert.equal(await b.ev('window.__editor.state.dirty'), false);
+    assert.equal(await b.visible('#aviso-disco'), false);
+    await dormir(1500);   // pasa la espera del diagnóstico y llegan las listas nuevas
+    assert.equal(await b.ev("document.querySelectorAll('.CodeMirror .diag-ref').length"), 0, 'sin referencias subrayadas');
+    assert.ok((await b.ev("window.__editor.state.completions.labels")).includes('ch:agua'));
+    assert.equal(await b.txt('btn-reemplazo-deshacer'), 'Deshacer el renombrado');
+    assert.equal(await b.visible('#btn-reemplazo-deshacer'), true);
+    // deshacer
+    await b.clic('#btn-reemplazo-deshacer');
+    await b.espera("/^Renombrado deshecho: 2 ficheros restaurados/.test(document.getElementById('buscar-estado').textContent)", 'deshacer');
+    assert.equal(e.leer(C1), O1); assert.equal(e.leer(C2), O2);
+    assert.ok((await b.texto()).includes('\\ref{ch:riego}'));
+    // F2 con el foco en la lista de ficheros sigue abriendo el cambio de nombre del fichero
+    await b.clic('.ltabs button[data-ltab="ficheros"]');
+    await b.ev(`document.querySelector('.item-fichero[data-path="${C2}"]').focus();1`); await b.tecla('F2');
+    await titulo(b, 'Cambiar el nombre de ' + C2);
+    await b.tecla('Escape');
+    await b.espera("document.getElementById('modal-fondo').hidden", 'cerrar');
+  }, { ficheros: { ...MINITESIS, [C1]: MINITESIS[C1] + 'Ver \\ref{ch:riego} aquí.\n% nota \\ref{ch:riego}\n', [C2]: MINITESIS[C2] + 'Vuelve a \\cref{ch:riego,ch:huerto}.\n' } }],
 ];

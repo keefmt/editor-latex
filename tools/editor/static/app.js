@@ -478,15 +478,26 @@
   // --- F12 y Ctrl+clic: abrir la tabla, la etiqueta o la cita que hay bajo el cursor
   const RE_ORDEN_ARGS = /\\([A-Za-z]+)\*?(?:\s*(?:\[[^\]]*\]|\{[^{}]*\}))+/g;
   const TIPOS_DESTINO = [[/^(?:input|include)$/, 'fichero'], [/^(?!href$|hyperref$)[A-Za-z]*ref(?:range)?$/, 'etiqueta'], [/cite/i, 'cita']];
+  // Las mismas familias de órdenes que reconoce tools/check_refs.py. Tercer valor: dónde está la clave
+  // ('corchetes': \hyperref[clave]{texto}; 'primera': solo el primer {..}, como \newacronym{clave}{corta}{larga})
+  const TIPOS_RENOMBRAR = [
+    [/^label$/, 'etiqueta'], [/^hyperref$/, 'etiqueta', 'corchetes'], [/^(?!href$|hyperref$)[A-Za-z]*ref(?:range)?$/, 'etiqueta'],
+    [/^(?!setcite|citestyle|newcites|AtEvery|AtNext|Declare)[A-Za-z]*[cC]ite[A-Za-z]*$/, 'cita'],
+    [/^(?:gls|Gls|GLS|glspl|Glspl|GLSpl|glsdisp|glslink|glstext|Glstext|glsfirst|Glsfirst|glsplural|Glsplural|glsadd|[Gg]lsentry[a-z]*|(?:acr|Acr|ACR)(?:short|long|full)(?:pl)?)$/, 'sigla'],
+    [/^(?:newacronym|newglossaryentry|longnewglossaryentry|newabbreviation)$/, 'sigla', 'primera'],
+  ];
   // -> {tipo, clave} o null. Mira unas líneas alrededor: una lista de citas puede ir partida
-  function destinoEn(pos) {
+  const destinoEn = (pos) => claveEn(pos, TIPOS_DESTINO);
+  function claveEn(pos, tipos) {
     const desde = { line: Math.max(0, pos.line - 5), ch: 0 };
     const t = cm.getRange(desde, { line: pos.line + 6, ch: 0 }), en = cm.getRange(desde, pos).length;
     for (const m of t.matchAll(RE_ORDEN_ARGS)) {
       if (en < m.index || en > m.index + m[0].length) continue;
-      const tipo = (TIPOS_DESTINO.find(([re]) => re.test(m[1])) || [])[1];
+      const [, tipo, donde] = tipos.find(([re]) => re.test(m[1])) || [];
       if (!tipo) continue;
-      const args = [...m[0].matchAll(/\{([^{}]*)\}/g)].map((a) => ({ ini: m.index + a.index + 1, txt: a[1] }));
+      const rx = donde === 'corchetes' ? /\[([^\]]*)\]/g : /\{([^{}]*)\}/g;
+      let args = [...m[0].matchAll(rx)].map((a) => ({ ini: m.index + a.index + 1, txt: a[1] }));
+      if (donde === 'primera') args = args.slice(0, 1);
       const a = args.find((x) => en >= x.ini && en <= x.ini + x.txt.length) || args[0];
       if (!a) continue;
       const i = Math.max(0, en - a.ini), dentro = i <= a.txt.length && en >= a.ini;
@@ -935,7 +946,7 @@
           'aria-current': f.path === state.path ? 'true' : null,
         }, el('span', { text: f.path.split('/').pop() }), cuentas), () => openFile(f.path));
         if (f.renombrable) {
-          fila.addEventListener('keydown', (e) => { if (e.key === 'F2') { e.preventDefault(); dialogoRenombrar(f.path); } });
+          fila.addEventListener('keydown', (e) => { if (e.key === 'F2' && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); dialogoRenombrar(f.path); } });
           fila.append(el('button', {
             class: 'renombrar', title: 'Cambiar el nombre (F2)', 'aria-label': 'Cambiar el nombre de ' + f.path,
             onclick: (e) => { e.stopPropagation(); dialogoRenombrar(f.path); },
@@ -1822,6 +1833,115 @@
     pintarAbiertos(); programarSesion();
     await trasEstructura(hecho.cambiados.map((c) => (c === path ? hecho.path : c)));
     mensaje('Ahora se llama ' + hecho.path + (hecho.cambiados.length ? '. Actualizado: ' + hecho.cambiados.join(', ') : ''));
+  }
+  // --- Renombrar una label, una cita o una sigla en todo el proyecto (Mayús+F2)
+  const NOMBRE_CLAVE = { etiqueta: 'label', cita: 'cita', sigla: 'sigla' };
+  function nombreClaveInvalido(nuevo, viejo, tipo) {
+    if (!nuevo) return '';
+    if (/\s/.test(nuevo)) return 'El nombre nuevo no puede tener espacios.';
+    const malos = [...',{}#%\\'].filter((c) => nuevo.includes(c));
+    if (malos.length) return 'El nombre nuevo no puede contener ' + malos.join(' ');
+    if (nuevo === viejo) return 'El nombre nuevo es igual al actual.';
+    if (tipo === 'cita' && nuevo === '*') return 'El nombre nuevo no puede ser *.';
+    return '';
+  }
+  // Una línea de la vista previa: el trozo de texto con la clave tachada y, si hay nombre nuevo, la clave nueva
+  function filaRenombrado(it, nuevo) {
+    const pts = Array.from(it.texto), a = it.col - 1 - it.desde, b = a + it.len;
+    const dentro = a >= 0 && b <= pts.length;
+    const cuerpo = dentro
+      ? [(it.desde ? '…' : '') + pts.slice(0, a).join('').replace(/^\s+/, ''), el('del', { text: pts.slice(a, b).join('') }),
+        nuevo ? el('ins', { text: nuevo }) : null, pts.slice(b).join('') + (it.recortado ? '…' : '')]
+      : [it.texto];
+    return el('div', { class: 'rn-fila' }, el('span', { class: 'nav-n', text: String(it.linea) }),
+      el('span', null, ...cuerpo, it.comentario ? el('span', { class: 'rn-com', text: ' (comentario)' }) : null));
+  }
+  async function dialogoRenombrarClave() {
+    if (!$('modal-fondo').hidden) return;
+    const d = state.path && /\.tex$/i.test(state.path) ? claveEn(cm.getCursor(), TIPOS_RENOMBRAR) : null;
+    if (!d) { mensaje('Pon el cursor en una clave: un \\label, una referencia, una cita o una sigla.', true); return; }
+    if (!(await guardarSiSucio())) { mensaje('No se ha hecho nada: no se pudo guardar el documento abierto.', true); return; }
+    const { tipo, clave: viejo } = d;
+    const V = { seq: 0, datos: null, usado: null, timer: null, hecho: null };   // usado: el nombre con que se calculó la vista previa
+    const inp = el('input', { type: 'text', id: 'rn-nuevo', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'rn-aviso', value: viejo });
+    const aviso = el('div', { id: 'rn-aviso', class: 'rn-aviso', role: 'status', 'aria-live': 'polite' });
+    const sinBib = el('input', { type: 'checkbox', id: 'rn-sinbib' });
+    const filaBib = el('label', { class: 'rn-sinbib', hidden: true }, sinBib, ' La clave nueva no está en ningún .bib: renombrar igualmente');
+    const lista = el('div', { class: 'rn-lista', role: 'region', 'aria-label': 'Apariciones', tabindex: '0' });
+    const cuerpo = el('div', null,
+      el('p', null, 'Tipo: ', el('strong', { text: NOMBRE_CLAVE[tipo] }), ' · Nombre actual: ', el('code', { text: viejo })),
+      el('label', { class: 'campo', for: 'rn-nuevo' }, 'Nombre nuevo', inp), aviso, filaBib, lista,
+      el('p', { class: 'ayuda', text: 'Solo se cambian las referencias que el editor reconoce (\\ref, \\cref, \\cite, \\gls…); las que usan una macro propia, como \\figref{x}, no, y el diagnóstico las subrayará después. '
+        + 'Renombrar y reemplazar comparten un solo «Deshacer»: una operación nueva quita la posibilidad de deshacer la anterior.' }));
+    const ok = () => $('modal-botones').querySelector('.primario');
+    const nuevoValido = () => inp.value && !nombreClaveInvalido(inp.value, viejo, tipo);
+    function pintar() {
+      const D = V.datos, nuevo = V.usado !== null && V.usado === inp.value ? V.usado : '';
+      const aps = D ? D.apariciones : [], fich = D ? D.ficheros : 0, msgs = [];
+      const invalido = nombreClaveInvalido(inp.value, viejo, tipo);
+      if (invalido) msgs.push(invalido);
+      if (D && D.conflicto && nuevo) msgs.push(D.conflicto);
+      if (D && D.no_utf8 && D.no_utf8.length) msgs.push('No se puede renombrar en ' + D.no_utf8.join(', ') + ': no está en UTF-8. Ábrelo en el editor y conviértelo antes.');
+      if (D && !aps.length) msgs.push('No hay apariciones de «' + viejo + '» que renombrar.');
+      aviso.textContent = msgs.join(' ');
+      filaBib.hidden = !(D && D.aviso_bib && nuevo);
+      lista.textContent = '';
+      const grupos = grupoPorFichero(aps);
+      for (const [f, its] of grupos) {
+        lista.append(el('details', { class: 'nav-grupo', open: true }, el('summary', { text: f + ' (' + its.length + ')' }), its.map((it) => filaRenombrado(it, nuevo))));
+      }
+      const b = ok();
+      if (!b) return;
+      b.textContent = aps.length ? 'Renombrar ' + plural(aps.length, 'aparición', 'apariciones') + ' en ' + plural(fich, 'fichero', 'ficheros') : 'Renombrar';
+      b.disabled = !(D && aps.length && nuevo && !D.conflicto && !(D.no_utf8 || []).length && (!D.aviso_bib || sinBib.checked) && !REEM.ocupado);
+    }
+    async function cargar() {
+      const mia = ++V.seq, nuevo = nuevoValido() ? inp.value : null;
+      const r = await api('POST', '/api/renombrar_clave_previa', { tipo, viejo, ...(nuevo === null ? {} : { nuevo }) }, T_FICHERO);
+      if (mia !== V.seq) return;
+      if (!r.ok) { V.datos = null; V.usado = null; pintar(); aviso.textContent = errTxt(r); return; }
+      V.datos = r.data; V.usado = nuevo; pintar();
+    }
+    inp.addEventListener('input', () => {
+      V.seq++; V.usado = null; pintar();   // el botón espera a la vista previa del nombre actual
+      clearTimeout(V.timer);
+      V.timer = setTimeout(cargar, 250);
+    });
+    sinBib.addEventListener('change', pintar);
+    const p = dialogo('Renombrar ' + NOMBRE_CLAVE[tipo] + ' «' + viejo + '»', cuerpo, [
+      { texto: 'Cancelar', valor: 'no' },
+      { texto: 'Renombrar', valor: 'si', cls: 'primario', alPulsar: async () => {
+        const D = V.datos;
+        if (!D || !nuevoValido() || V.usado !== inp.value) return false;
+        const pedido = { tipo, viejo, nuevo: inp.value, confirmar_sin_bib: sinBib.checked,
+          esperado: D.apariciones.map((a) => ({ fichero: a.fichero, linea: a.linea, col: a.col, len: a.len, comentario: a.comentario })) };
+        const r = await operarEnProyecto(() => api('POST', '/api/renombrar_clave', pedido, 60000), (x) => x.cambiados.map((c) => c.fichero), errorDialogo);
+        if (!r) { setTimeout(pintar, 0); return false; }
+        V.hecho = { ...r.data, nuevo: pedido.nuevo };
+        return true;
+      } }], true);
+    inp.select();
+    pintar(); ok().disabled = true;
+    cargar();
+    await p;
+    clearTimeout(V.timer); V.seq++;
+    const h = V.hecho;
+    if (!h) return;
+    const total = h.cambiados.reduce((s, x) => s + x.n, 0);
+    if (h.deshacer_id) { REEM.ultimo = h.deshacer_id; REEM.ultimoTipo = 'renombrar'; }
+    const nota = (total ? '«' + viejo + '» ahora es «' + h.nuevo + '»: ' + plural(total, 'aparición', 'apariciones') + ' en ' + plural(h.cambiados.length, 'fichero', 'ficheros')
+      : 'No se ha renombrado nada') + resumenSaltados(h.saltados);
+    mensaje(nota, !total || h.saltados.length > 0);
+    abrirPanel('arbol'); mostrarLTab('buscar', true);   // el botón «Deshacer el renombrado» está en este panel
+    actualizarSeleccion();
+    if ($('buscar-q').value) await buscarTesis(false, nota); else $('buscar-estado').textContent = nota;
+    $('buscar-estado').title = h.saltados.map((s) => s.fichero + ':' + s.linea + ' ' + s.motivo).join('\n');
+    if (h.saltados.length) {   // renombrar a medias deja referencias rotas: no puede pasar desapercibido
+      await dialogo('Renombrado incompleto', el('div', null,
+        el('p', { text: 'No se han cambiado ' + plural(h.saltados.length, 'aparición', 'apariciones') + ' de «' + viejo + '». Las referencias que quedan con el nombre viejo darán error al compilar. '
+          + 'Puedes deshacer el renombrado desde el panel Buscar, o repetirlo.' }),
+        el('ul', null, h.saltados.map((s) => el('li', { text: s.fichero + ':' + s.linea + ' — ' + s.motivo })))), [{ texto: 'Entendido', valor: true, cls: 'primario' }]);
+    }
   }
   // Motor del documento principal: misma regla que motor() de tools/build.py (LuaLaTeX por defecto)
   async function motorDelProyecto() {
@@ -2846,7 +2966,8 @@
   const REEM = {
     res: [], consulta: null, desmarcadas: new Set(), limite: false, nota: '',
     porUsado: null,      // el «por» con que se calculó la vista previa que se ve (null: sin él)
-    ultimo: null,        // id del último reemplazo que se puede deshacer
+    ultimo: null,        // id de la última operación (reemplazo o renombrado de una clave) que se puede deshacer
+    ultimoTipo: 'reemplazo',   // 'reemplazo' | 'renombrar'
     ocupado: false, pendiente: false, seq: 0, timer: null,
     filas: [], ficheros: new Map(),
   };
@@ -2971,6 +3092,7 @@
     boton.disabled = !(n && hayPor() && vigente && !REEM.limite && !REEM.pendiente && !REEM.ocupado);
     $('btn-reemplazo-deshacer').disabled = REEM.ocupado;
     $('buscar-deshacer').hidden = !REEM.ultimo;
+    $('btn-reemplazo-deshacer').textContent = REEM.ultimoTipo === 'renombrar' ? 'Deshacer el renombrado' : 'Deshacer el reemplazo';
   }
 
   function mostrarReemplazo(abrir) {
@@ -3012,14 +3134,15 @@
   }
 
   // Guarda lo abierto, hace la operación (que devuelve {ok, status, data}) y deja todo al día. -> la respuesta o null
-  async function operarEnProyecto(operacion, ficheros) {
+  async function operarEnProyecto(operacion, ficheros, errorEn) {
     if (REEM.ocupado || state.abriendo || state.conflictOpen) return null;
     REEM.ocupado = true; actualizarSeleccion();
     state.abriendo = true; actualizarBloqueo();   // nada se teclea mientras tanto, y el sondeo de disco espera
     try {
-      if (!(await guardarSiSucio())) { $('buscar-estado').textContent = 'No se ha hecho nada: no se pudo guardar el documento abierto.'; return null; }
+      const fallo = errorEn || ((txt) => { $('buscar-estado').textContent = txt; });
+      if (!(await guardarSiSucio())) { fallo('No se ha hecho nada: no se pudo guardar el documento abierto.'); return null; }
       const r = await operacion();
-      if (!r.ok) { $('buscar-estado').textContent = errTxt(r); if (r.status === 404) REEM.ultimo = null; return null; }
+      if (!r.ok) { fallo(errTxt(r)); if (r.status === 404) REEM.ultimo = null; return null; }
       await recargarCambiados(ficheros(r.data));
       return r;
     } finally { REEM.ocupado = false; state.abriendo = false; actualizarBloqueo(); actualizarSeleccion(); }
@@ -3059,11 +3182,12 @@
     if (!id) return;
     const r = await operarEnProyecto(() => api('POST', '/api/reemplazar_deshacer', { deshacer_id: id }, 60000), (d) => d.restaurados.map((x) => x.fichero));
     if (!r) { actualizarSeleccion(); return; }
-    const d = r.data;
+    const d = r.data, ren = d.tipo === 'renombrar', que = ren ? 'Renombrado' : 'Reemplazo';
     if (!d.pendientes) REEM.ultimo = null;   // si queda algo por un fallo pasajero, se puede reintentar
-    const nota = (d.pendientes ? 'Reemplazo deshecho solo en parte (puedes reintentar): ' : 'Reemplazo deshecho: ') + plural(d.restaurados.length, 'fichero restaurado', 'ficheros restaurados') + resumenSaltados(d.saltados);
+    const nota = (d.pendientes ? que + ' deshecho solo en parte (puedes reintentar): ' : que + ' deshecho: ') + plural(d.restaurados.length, 'fichero restaurado', 'ficheros restaurados') + resumenSaltados(d.saltados);
     mensaje(nota, !d.restaurados.length);
     await buscarTesis(false, nota);
+    if (ren && !$('buscar-q').value) $('buscar-estado').textContent = nota;
     $('buscar-estado').title = d.saltados.map((s) => s.fichero + ' ' + s.motivo).join('\n');
   }
   $('btn-reemplazar').addEventListener('click', reemplazarSeleccion);
@@ -3413,6 +3537,7 @@
       { etq: 'Modo concentración', tipo: 'Alt+3', grupo: 'Ventana', ic: 'i-concentrar', run: () => concentrar() },
       { etq: 'Ir al error siguiente', tipo: 'F8', grupo: 'Compilar y PDF', ic: 'i-alerta', run: () => irAProblema(1) },
       { etq: 'Abrir la tabla, la etiqueta o la cita bajo el cursor', tipo: 'F12', grupo: 'Escribir', ic: 'i-fichero', run: () => irADestino(destinoEn(cm.getCursor())), ok: () => !!state.path },
+      { etq: 'Renombrar la clave bajo el cursor (label, cita o sigla)…', tipo: 'Mayús+F2', grupo: 'Escribir', alias: 'renombrar label etiqueta cita sigla clave referencia', ic: 'i-lapiz', run: dialogoRenombrarClave, ok: () => !!state.path && /\.tex$/i.test(state.path) },
       { etq: 'Atajos de teclado', tipo: 'F1', grupo: 'Ventana', ic: 'i-lista', run: abrirAtajos },
       { etq: 'Ajustes', tipo: 'Acción', alias: 'preferencias configuracion opciones tema letra autoguardado tabulador sumatra copias miktex', ic: 'i-ajustes', run: abrirAjustes },
       { etq: 'Exportar pendientes (TODOs)', tipo: 'Acción', alias: 'todo todos pendientes exportar imprimir autor', ic: 'i-lista', run: exportarPendientes, ok: () => !!PROYECTO },
@@ -3528,6 +3653,7 @@
         else if (!e.shiftKey && e.code === 'Digit3') atajo(() => concentrar());
         return;
       }
+      if (k === 'f2' && e.shiftKey && !ctrl && cm.hasFocus()) { atajo(dialogoRenombrarClave); return; }
       if (k === 'f12' && !ctrl && !e.shiftKey && cm.hasFocus()) { atajo(() => irADestino(destinoEn(cm.getCursor()))); return; }
       if (k === 'f8' && !ctrl) { atajo(() => irAProblema(e.shiftKey ? -1 : 1)); return; }
       if (k === 'f3' && !ctrl && busAbierta() && libre) { e.preventDefault(); e.stopPropagation(); buscarPaso(e.shiftKey ? -1 : 1); return; }
