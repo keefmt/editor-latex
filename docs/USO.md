@@ -51,7 +51,7 @@ Un fichero que no esté en UTF-8 se abre en solo lectura, con un botón para con
 
 Medio segundo después de dejar de escribir en un `.tex`, el editor subraya con una línea ondulada lo que `Comprobar referencias` también daría por roto. Pasa el ratón por encima para leer el motivo (también queda un resumen en la barra de estado, que un lector de pantalla anuncia).
 
-- **Rojo.** Una cita que no está en el `.bib` (o en un `\bibitem` del propio fichero), un `\ref`, `\cref`, `\eqref`… (y `\crefrange`) a un label que no existe en ningún sitio, y una sigla de `\gls` o `\acr…` que no está definida con `\newacronym` o `\newglossaryentry`.
+- **Rojo.** Una cita que no está en el `.bib` ni en ningún `\bibitem` del proyecto, un `\ref`, `\cref`, `\eqref`… (y `\crefrange`) a un label que no existe en ningún sitio, y una sigla de `\gls` o `\acr…` que no está definida con `\newacronym` o `\newglossaryentry`.
 - **Ámbar.** Un `\label` repetido en este fichero o ya definido en otro fichero del proyecto. El mensaje dice dónde.
 - Se marca solo la clave, y cada clave de una lista `\cite{a,b}` por separado. El texto comentado (`%`) y las claves con `#` no se miran.
 - El texto del fichero abierto manda sobre lo guardado: un label recién escrito o recién borrado cuenta al momento. Lo que viene de otros ficheros y del `.bib` se actualiza al guardar y cuando la aplicación detecta un cambio en el `.bib`.
@@ -59,10 +59,10 @@ Medio segundo después de dejar de escribir en un `.tex`, el editor subraya con 
 
 Límites conocidos:
 
-- Si el proyecto no tiene ningún `.bib` cargado, no se marcan las citas, para no llenar el texto de avisos. Sin ninguna sigla definida, tampoco se marcan las siglas.
+- Si el proyecto no tiene ningún `.bib` cargado ni ningún `\bibitem`, no se marcan las citas, para no llenar el texto de avisos. Sin ninguna sigla definida, tampoco se marcan las siglas.
 - Solo se reconocen los mismos comandos que `check_refs.py`. Un label usado a través de una macro propia (`\miref{…}`) ni se marca ni cuenta como uso.
 - En la tesis, las siglas se leen de `glosario\siglas.tex`: una sigla definida en otro fichero se marcará como indefinida aunque compile bien.
-- Un fichero de más de 20 000 líneas no se analiza.
+- Un fichero de más de 20 000 líneas no se analiza; la barra de estado lo avisa («Diagnóstico de referencias desactivado: fichero muy largo»).
 - No sustituye a compilar: LaTeX tiene la última palabra.
 
 ### Vista previa de ecuaciones
