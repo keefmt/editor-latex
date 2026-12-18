@@ -26,7 +26,7 @@ Las herramientas se ejecutan como procesos aparte. Si se cierra el servidor dura
 | `docs\img\` | Capturas de la documentación y `logo.svg` |
 | `tools\editor.py` | Arranque |
 | `tools\build.py` | Compilación y lectura de errores |
-| `tools\check_refs.py` | Citas, etiquetas y siglas inexistentes |
+| `tools\check_refs.py` | Citas, etiquetas y siglas inexistentes. Con `--entregar` suma etiquetas sin usar y caracteres invisibles («Antes de entregar») |
 | `tools\csv2booktabs.py` | Tablas desde CSV o Excel |
 | `tools\exportar_word.py` | Exportación a Word |
 | `tools\trabajo_win.py` | Agrupa procesos en Windows para detenerlos juntos |

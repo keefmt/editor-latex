@@ -113,6 +113,7 @@
     lastBuild: null,
     lastWord: null,    // avisos de la última exportación a Word
     lastRefs: null,
+    lastEntrega: null, // informe de «Antes de entregar»
   };
 
   /* ===================== 3. Diálogo modal ===================== */
@@ -1033,7 +1034,7 @@
     $('btn-compilar-solo').disabled = !(/^(capitulos|apendices)\/.+\.tex$/.test(p));
   }
   function ocupadoBuild(v, cancelable) {
-    ['btn-compilar', 'btn-compilar-cab', 'btn-motor', 'btn-refs', 'btn-limpiar', 'btn-word', 'chk-sin-img'].forEach((id) => { $(id).disabled = v; });
+    ['btn-compilar', 'btn-compilar-cab', 'btn-motor', 'btn-refs', 'btn-entregar', 'btn-limpiar', 'btn-word', 'chk-sin-img'].forEach((id) => { $(id).disabled = v; });
     $('btn-cancelar').hidden = !(v && cancelable);
     $('btn-cancelar').disabled = false;
     if (v) $('btn-compilar-solo').disabled = true; else actualizarBotonSolo();
@@ -1365,6 +1366,28 @@
     mostrarPanel('build');
   }
 
+  // «Antes de entregar»: guarda, pide el informe al servidor y lo enseña agrupado por gravedad
+  async function antesDeEntregar() {
+    if (!(await guardarSiSucio())) return;
+    ocupadoBuild(true);
+    estadoBuild('Revisando antes de entregar…', 'activo');
+    const r = await api('POST', '/api/antes_entregar');
+    ocupadoBuild(false);
+    if (!r.ok) { estadoBuild('Antes de entregar: ' + errTxt(r), 'error'); abrirPanel('panel'); mostrarPanel('build'); return; }
+    state.lastEntrega = r.data;
+    const { bloqueantes: b, revisar: v } = r.data.resumen;
+    estadoBuild('Antes de entregar: ' + (b ? b + (b === 1 ? ' bloqueante' : ' bloqueantes') : 'sin bloqueantes')
+      + ' · ' + v + ' para revisar', b ? 'error' : (v ? 'aviso' : 'ok'));
+    pintarLista();
+    abrirPanel('panel');
+    mostrarPanel('build');
+  }
+  // Un grupo del informe: el encabezado sale siempre, aunque esté vacío
+  function grupoEntrega(titulo, vacio, items, clase) {
+    if (!items.length) return el('div', null, el('h4', { text: titulo + ' (0)' }), el('p', { class: 'ayuda', text: vacio }));
+    return seccion(titulo, items, clase, true);
+  }
+
   function entrada(it, clase) {
     const n = normItem(it);
     const clic = !!(n.fichero && n.linea > 0);
@@ -1413,6 +1436,13 @@
       if (rf.ok && !(rf.problemas || []).length) c.append(el('h4', null, icono('i-check'), ' Comprobar referencias: sin problemas'));
       else { const s = seccion('Comprobar referencias: problemas', rf.problemas || [], 'error', false); if (s) c.append(s); }
     }
+    const en = state.lastEntrega;
+    if (en) {
+      c.append(el('h3', { text: 'Antes de entregar' }),
+        grupoEntrega('Bloqueantes', 'Nada impide entregar.', en.bloqueantes, 'error'),
+        grupoEntrega('Para revisar', 'Nada que revisar.', en.revisar, 'aviso'),
+        grupoEntrega('Información', 'Sin información.', en.informacion, 'aviso'));
+    }
   }
 
   $('btn-compilar').addEventListener('click', () => compilar(false));
@@ -1426,6 +1456,7 @@
     if (!r.ok) { $('btn-cancelar').disabled = false; mensaje('No se pudo cancelar: ' + errTxt(r), true); }
   });
   $('btn-refs').addEventListener('click', comprobarRefs);
+  $('btn-entregar').addEventListener('click', antesDeEntregar);
   $('btn-word').addEventListener('click', exportarWord);
   $('btn-sumatra').addEventListener('click', async () => {
     const r = await api('POST', '/api/sumatra');
@@ -1727,6 +1758,7 @@
     const lb = state.lastBuild;
     if (lb) for (const k of ['errores', 'citas_indefinidas', 'refs_indefinidas']) if (Array.isArray(lb[k])) lb[k].forEach(apuntar);
     if (state.lastRefs && Array.isArray(state.lastRefs.problemas)) state.lastRefs.problemas.forEach(apuntar);
+    if (state.lastEntrega) for (const k of ['bloqueantes', 'revisar', 'informacion']) state.lastEntrega[k].forEach(apuntar);
     if (cambio) pintarLista();
     pintarAbiertos(); programarSesion();
     await trasEstructura(hecho.cambiados.map((c) => (c === path ? hecho.path : c)));
@@ -3092,6 +3124,7 @@
       { etq: 'Limpiar y recompilar', tipo: 'Acción', ic: 'i-refrescar', run: clic('btn-limpiar'), ok: () => !$('btn-limpiar').disabled },
       { etq: 'Cancelar compilación', tipo: 'Acción', ic: 'i-alerta', run: clic('btn-cancelar'), ok: () => !$('btn-cancelar').hidden },
       { etq: 'Comprobar referencias', tipo: 'Acción', alias: 'refs', ic: 'i-check', run: clic('btn-refs'), ok: () => !$('btn-refs').disabled },
+      { etq: 'Antes de entregar', tipo: 'Acción', alias: 'entregar revisar', ic: 'i-check', run: clic('btn-entregar'), ok: () => !$('btn-entregar').disabled },
       { etq: 'Guardar', tipo: 'Ctrl+S', grupo: 'Ficheros', ic: 'i-guardar', run: () => { guardar(); } },
       { etq: 'Buscar en este fichero', tipo: 'Ctrl+F', grupo: 'Buscar', ic: 'i-buscar', run: () => abrirBusqueda(false), ok: () => !!state.path },
       { etq: 'Reemplazar en este fichero', tipo: 'Ctrl+H', grupo: 'Buscar', ic: 'i-buscar', run: () => abrirBusqueda(true), ok: () => !!state.path },

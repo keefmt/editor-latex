@@ -152,6 +152,7 @@ El menú «Más acciones» reúne el resto:
 |---|---|
 | Sin imágenes | Compila con un recuadro del mismo tamaño en el lugar de cada imagen. Las páginas no cambian |
 | Comprobar referencias | Busca citas, etiquetas y siglas que no existen |
+| Antes de entregar | Informe de bloqueantes, cosas por revisar e información: errores, citas rotas, pendientes, caracteres invisibles y si el PDF está al día. [Detalles](docs/USO.md#antes-de-entregar) |
 | Limpiar y recompilar | Borra los ficheros auxiliares y compila de cero |
 | Word | Descarga el documento en `.docx` |
 | SumatraPDF | Abre el PDF en ese programa. Requiere [ajustar su ruta](docs/INSTALACION.md#sumatrapdf) |

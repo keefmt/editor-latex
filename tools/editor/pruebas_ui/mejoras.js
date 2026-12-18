@@ -846,4 +846,30 @@ module.exports = [
     await b.espera("localStorage.getItem('editor_eq_previa')==='1'", 'encendida otra vez');
     await hasta(() => ajEq() === undefined, 'encendida: vuelve al valor por defecto y no se guarda');
   }],
+  ['Antes de entregar: se lanza desde la paleta, enseña bloqueantes, revisar e información y cada elemento abre su línea', async (b, e) => {
+    await b.fichero(C2);
+    const lista = "document.getElementById('lista-build')";
+    await paleta(b, 'entregar');
+    await b.espera(`${lista}.textContent.includes('Bloqueantes (')`, 'el informe');
+    // con el texto limpio no hay bloqueantes, pero los tres grupos salen con su encabezado
+    const hs = () => b.ev(`[...${lista}.querySelectorAll('h4')].map(x=>x.textContent)`);
+    const base = await hs();
+    assert.ok(base.some((t) => t.startsWith('Bloqueantes (')) && base.some((t) => t.startsWith('Para revisar (')) && base.some((t) => t.startsWith('Información (')), base.join());
+    assert.ok(await b.ev(`${lista}.querySelector('h3').textContent==='Antes de entregar'`), 'el título del informe');
+    assert.match(await b.ev("document.getElementById('estado-build')?.textContent||document.body.textContent"), /Antes de entregar: sin bloqueantes/);
+    // ahora con problemas de cada tipo
+    e.escribir(C1, '\\chapter{El huerto}\\label{ch:huerto}\n\n\\todo{citar}\\cite{fantasma} cero\u200bancho \\ref{sec:nada}\n\\label{sin:uso}\n');
+    await b.fichero(C1);
+    await b.ev("(()=>{window.__editor.cm.setValue(window.__editor.cm.getValue());return 1})()");   // el editor ya lo tiene de disco
+    await paleta(b, 'entregar');
+    await b.espera(`${lista}.textContent.includes('Bloqueantes (2)')`, 'dos bloqueantes: la cita y la referencia');
+    const txt = await b.ev(`${lista}.textContent`);
+    assert.ok(txt.includes("cita 'fantasma'") && txt.includes("referencia 'sec:nada'"), txt);
+    assert.ok(txt.includes('Para revisar (2)') && txt.includes('Pendiente: citar') && txt.includes('espacio de ancho cero (U+200B)'), txt);
+    assert.ok(txt.includes("label 'sin:uso' definido pero nunca referenciado") && txt.includes('compila antes de entregar'), txt);
+    // un elemento con fichero y línea es un botón y abre el sitio
+    await b.ev(`(()=>{const x=[...${lista}.querySelectorAll('.entrada.clic')].find(n=>n.textContent.includes('sin:uso'));x.focus();x.click();return 1})()`);
+    await b.espera(`window.__editor.state.path===${JSON.stringify(C1)}&&window.__editor.cm.getCursor().line===3`, 'abrir la línea del label sin usar');
+    assert.ok(await b.ev(`[...${lista}.querySelectorAll('.entrada.clic')].every(n=>n.getAttribute('role')==='button'&&n.tabIndex===0)`), 'accesibles con teclado');
+  }],
 ];

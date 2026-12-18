@@ -89,9 +89,22 @@ El menú «Más acciones» (tres puntos) incluye:
 |---|---|
 | Sin imágenes | Pone un recuadro del mismo tamaño en lugar de cada imagen. Las páginas no cambian |
 | Comprobar referencias | Busca citas y referencias que no existen |
+| Antes de entregar | Revisa de una vez lo que conviene mirar antes de entregar. [Qué comprueba](#antes-de-entregar) |
 | Limpiar y recompilar | Borra los ficheros auxiliares y compila de cero |
 | Word | Compila y descarga el documento en `.docx` |
 | SumatraPDF | Abre el PDF en ese programa |
+
+### Antes de entregar
+
+Está en «Más acciones» y en Ctrl+K («entregar»). Guarda el fichero abierto, no compila y enseña en la pestaña Compilación un informe con tres grupos. Cada elemento con fichero y línea se pulsa (o se activa con Intro) para ir a ese sitio.
+
+| Grupo | Qué contiene |
+|---|---|
+| Bloqueantes | Errores de la última compilación; citas sin entrada en el `.bib`; referencias sin `\label`; `\label` duplicados; siglas sin definir; ficheros incluidos que no existen; problemas con el documento principal o el `.bib` |
+| Para revisar | Pendientes (`\todo`, `% TODO`, `% FIXME`) de los ficheros del documento; líneas desbordadas (overfull) de la última compilación; caracteres invisibles o de control en el texto: espacio, separador y unidor de ancho cero, unidor de palabras, guion blando, `U+FEFF` fuera del inicio del fichero y otros de control |
+| Información | `\label` definidos que nadie referencia; páginas del PDF; aviso «compila antes de entregar» si no hay PDF o si algún `.tex` o `.bib` es más nuevo que él |
+
+Los errores y las líneas desbordadas salen de `build/status.json`, que deja cada compilación: si no compilas, el informe lo dice. Un `\label` que solo se usa desde una orden propia (por ejemplo `\figref{...}`) aparecerá como no referenciado. Desde la consola: `py tools\check_refs.py --entregar`.
 
 ## Llevar el proyecto a Overleaf u otro editor
 
