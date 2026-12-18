@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verifica citas, referencias cruzadas, labels y siglas de la tesis.
 
-Uso: py tools\\check_refs.py [--json] [--bib RUTA] [--main RUTA]
+Uso: py tools\\check_refs.py [--json] [--entregar] [--bib RUTA] [--main RUTA]
 
 Recorre main.tex y todos los .tex incluidos (\\input/\\include) e informa de:
   (i)   claves \\cite* inexistentes en bib\\tesis.bib
@@ -9,6 +9,8 @@ Recorre main.tex y todos los .tex incluidos (\\input/\\include) e informa de:
   (iii) \\label duplicados
   (iv)  \\gls*/\\acr* sin \\newacronym/\\newglossaryentry
 Ignora lineas comentadas (% no escapado). Salida: fichero:linea: problema.
+Con --entregar suma dos listas informativas (no cuentan para el codigo de salida):
+labels definidos y nunca referenciados, y caracteres invisibles o de control.
 Exit 0 si no hay problemas, 1 si los hay. Solo libreria estandar.
 """
 import argparse
@@ -178,24 +180,112 @@ def check(main, bibs):
     return problems
 
 
+# ---- "Antes de entregar": comprobaciones extra, solo con --entregar (check() no cambia)
+RE_HYPERREF = re.compile(r"\\hyperref\s*\[([^\]]*)\]")
+
+# Caracteres que no se ven y suelen colarse al copiar y pegar: nombre para el mensaje
+INVISIBLES = {
+    "\u200b": "espacio de ancho cero",
+    "\u200c": "separador de ancho cero",
+    "\u200d": "unidor de ancho cero",
+    "\u2060": "unidor de palabras",
+    "\u00ad": "guion blando",
+}
+MAX_INVISIBLES = 200
+# Los de INVISIBLES, el U+FEFF y los de control salvo tabulador, salto de linea y retorno
+RE_RAROS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200d\u2060\u00ad\ufeff]")
+
+
+def labels_sin_usar(main):
+    """\\label definidos en los .tex incluidos y que ningun \\ref/\\cref/... usa -> lista de problemas."""
+    if not main.is_file():
+        return []
+    labels, usados = [], set()
+    for f in collect_files(main, []):
+        text = read_clean(f)
+        for m in RE_LABEL.finditer(text):
+            lab = m.group(1).strip()
+            if lab and "#" not in lab:
+                labels.append((lab, f, text.count("\n", 0, m.start()) + 1))
+        for m in RE_REF.finditer(text):
+            usados.update(keys(m.group(1)))
+        for m in RE_REFRANGE.finditer(text):
+            usados.update(keys(m.group(1)) + keys(m.group(2)))
+        for m in RE_HYPERREF.finditer(text):
+            usados.update(keys(m.group(1)))
+    vistos, res = set(), []
+    for lab, f, line in labels:
+        if lab in usados or lab in vistos:   # el duplicado ya lo avisa check()
+            continue
+        vistos.add(lab)
+        res.append(prob(f, line, "label_sin_usar", f"label '{lab}' definido pero nunca referenciado"))
+    res.sort(key=lambda p: (p["fichero"], p["linea"]))
+    return res
+
+
+def _nombre_caracter(c):
+    if c in INVISIBLES:
+        return f"{INVISIBLES[c]} (U+{ord(c):04X})"
+    if c == "\ufeff":
+        return "marca de orden de bytes fuera del inicio del fichero (U+FEFF)"
+    return f"caracter de control (U+{ord(c):04X})"
+
+
+def caracteres_invisibles(main, limite=MAX_INVISIBLES):
+    """Caracteres invisibles o de control en los .tex incluidos (texto sin tratar, comentarios incluidos).
+    Un problema por linea y tipo de caracter; el U+FEFF del inicio del fichero (BOM) no cuenta."""
+    if not main.is_file():
+        return []
+    res = []
+    for f in collect_files(main, []):
+        try:
+            text = f.read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        if text.startswith("\ufeff"):
+            text = text[1:]
+        for n, linea in enumerate(text.split("\n"), 1):
+            cuantos = {}
+            for c in RE_RAROS.findall(linea):
+                cuantos[c] = cuantos.get(c, 0) + 1
+            for c, k in cuantos.items():
+                if len(res) >= limite:
+                    return res
+                res.append(prob(f, n, "caracter_invisible", _nombre_caracter(c) + (f", {k} veces" if k > 1 else "")))
+    return res
+
+
 def main():
     ap = argparse.ArgumentParser(description="Verifica citas, refs, labels y siglas")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--entregar", action="store_true",
+                    help="suma labels sin usar y caracteres invisibles (informativo)")
     ap.add_argument("--bib", help="por defecto, la del proyecto")
     ap.add_argument("--main", default=str(ROOT / PRINCIPAL))
     a = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     principal = Path(a.main).resolve()
-    problems = check(principal, [Path(a.bib)] if a.bib else bibliografias(principal))
+    problems = check(principal, [Path(a.bib)] if a.bib else bibliografias(principal))   # no cambia con --entregar
+    extra = {}
+    if a.entregar:
+        bibs = [Path(a.bib)] if a.bib else bibliografias(principal)
+        extra = {"labels_sin_usar": labels_sin_usar(principal),
+                 "caracteres_invisibles": caracteres_invisibles(principal),
+                 # fuentes del documento, para que el editor vea los pendientes y si el PDF esta al dia
+                 "ficheros": [prob(f, 0, "", "")["fichero"] for f in collect_files(principal, [])]
+                 if principal.is_file() else [],
+                 "bibs": [prob(b, 0, "", "")["fichero"] for b in bibs if b.is_file()]}
     if a.json:
-        print(json.dumps({"ok": not problems, "problemas": problems},
+        print(json.dumps({"ok": not problems, "problemas": problems, **extra},
                          ensure_ascii=False, indent=2))
     else:
         for p in problems:
             print(f"{p['fichero']}:{p['linea']}: {p['mensaje']}")
         if not problems:
             print("OK: sin problemas")
+        for p in extra.get("labels_sin_usar", []) + extra.get("caracteres_invisibles", []):
+            print(f"{p['fichero']}:{p['linea']}: (informativo) {p['mensaje']}")
     return 1 if problems else 0
 
 

@@ -1488,6 +1488,89 @@ def api_check_refs():
                                            "mensaje": (err or out)[-1000:]}]}
 
 
+def _pdf_al_dia(fuentes_rel):
+    """-> (hay_pdf, desactualizado): el PDF existe / alguna fuente (.tex o .bib) es mas nueva que el."""
+    try:
+        t_pdf = mtime_of(pdf_visible())
+    except (ApiError, OSError):
+        return False, False
+    for rel in fuentes_rel:
+        try:
+            if mtime_of(safe_rel(rel)) > t_pdf:
+                return True, True
+        except (ApiError, OSError):
+            pass
+    return True, False
+
+
+def _estado_ultima_build():
+    """build/status.json: lo que dejo la ultima compilacion (build.py lo escribe siempre). None si no hay."""
+    try:
+        r = json.loads((ROOT / "build" / "status.json").read_text(encoding="utf-8"))
+        return r if isinstance(r, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def api_antes_entregar():
+    """Revision antes de entregar: bloqueantes, cosas que revisar e informacion.
+    -> {ok, bloqueantes, revisar, informacion, resumen}; cada elemento es {fichero, linea, mensaje, tipo}."""
+    def item(tipo, mensaje, fichero="", linea=0):
+        return {"fichero": fichero, "linea": linea, "mensaje": mensaje, "tipo": tipo}
+
+    rc, out, err = py_tool("check_refs.py", "--json", "--entregar", timeout=120)
+    try:
+        refs = json.loads(out)
+    except ValueError:
+        refs = None
+    bloqueantes, revisar, informacion = [], [], []
+    if refs is None:
+        bloqueantes.append(item("herramienta", "No se pudieron comprobar las referencias: " + ((err or out)[-500:] or "sin detalles")))
+        refs = {}
+    for p in refs.get("problemas") or []:   # include, bib, main, cita_inexistente, ref_rota, label_duplicado, sigla_indefinida
+        bloqueantes.append(item(p.get("tipo", ""), p.get("mensaje", ""), p.get("fichero", ""), p.get("linea", 0)))
+
+    st = _estado_ultima_build()
+    if st is None:
+        informacion.append(item("sin_compilar", "Todavía no hay una compilación reciente: compila antes de entregar."))
+    else:
+        if not st.get("ok"):
+            for e in st.get("errores") or []:
+                bloqueantes.append(item("error_compilacion", e.get("mensaje", ""), e.get("fichero", ""), e.get("linea", 0)))
+            if not st.get("errores"):
+                bloqueantes.append(item("error_compilacion", "La última compilación falló."))
+        elif st.get("overfull"):
+            n = st["overfull"]
+            revisar.append(item("overfull", f"{n} {'línea desbordada' if n == 1 else 'líneas desbordadas'} (overfull) en la última compilación."))
+
+    for rel in refs.get("ficheros") or []:   # pendientes: solo en los ficheros que forman el documento
+        try:
+            texto = decode(safe_rel(rel).read_bytes())
+        except (ApiError, OSError):
+            continue
+        for t in extraer_todos(texto, rel):
+            revisar.append(item("pendiente", ("Pendiente: " if t["tipo"] == "todo" else "") + t["texto"], rel, t["linea"]))
+    for p in refs.get("caracteres_invisibles") or []:
+        revisar.append(item("caracter_invisible", p["mensaje"], p["fichero"], p["linea"]))
+
+    for p in refs.get("labels_sin_usar") or []:
+        informacion.append(item("label_sin_usar", p["mensaje"], p["fichero"], p["linea"]))
+    pdf = info_pdf() or {}
+    paginas = pdf.get("paginas") or (st or {}).get("paginas")
+    if paginas:
+        informacion.append(item("paginas", f"El PDF tiene {paginas} {'página' if paginas == 1 else 'páginas'}."))
+    hay_pdf, viejo = _pdf_al_dia((refs.get("ficheros") or []) + (refs.get("bibs") or []))
+    if not hay_pdf:
+        informacion.append(item("pdf_inexistente", "No hay PDF: compila antes de entregar."))
+    elif viejo:
+        informacion.append(item("pdf_desactualizado", "El PDF es anterior a los últimos cambios en el texto o la bibliografía: compila antes de entregar."))
+    if pdf.get("solo"):
+        informacion.append(item("pdf_parcial", f"El PDF es solo de {pdf['solo'].split('/')[-1]}: compila el documento completo antes de entregar."))
+    return {"ok": not bloqueantes, "bloqueantes": bloqueantes, "revisar": revisar, "informacion": informacion,
+            "resumen": {"bloqueantes": len(bloqueantes), "revisar": len(revisar), "informacion": len(informacion),
+                        "compilado": st is not None, "pdf_desactualizado": viejo or not hay_pdf, "paginas": paginas}}
+
+
 def api_sumatra():
     pdf = ROOT / "build" / "main.pdf"
     if not pdf_completo(pdf) and not BUILD_LOCK.locked():
@@ -2167,6 +2250,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/build_cancel": api_build_cancel,
                 "/api/word": api_word,
                 "/api/check_refs": api_check_refs,
+                "/api/antes_entregar": api_antes_entregar,
                 "/api/sumatra": api_sumatra,
                 "/api/table": lambda: con_ficheros(api_table, b),
                 "/api/figure": lambda: api_figure(b),
