@@ -52,6 +52,59 @@ const ERRORES = [
 const RARO = 'Package raro Error: algo | raro. | l.9 \\raro';
 
 module.exports = [
+  ['Reemplazar en el proyecto: vista previa, selección, documentos abiertos al día y deshacer', async (b, e) => {
+    const O1 = e.leer(C1), O2 = e.leer(C2);
+    await b.fichero(C2); await b.fichero(C1);   // C1 a la vista, C2 abierto en segundo plano
+    await b.clic('.ltabs button[data-ltab="buscar"]');
+    const q = (c) => b.ev(c);
+    const pestana = async (f) => { await b.clic(`#abiertos button[data-path="${f}"]`); await b.espera(`window.__editor.state.path===${JSON.stringify(f)}&&!window.__editor.state.abriendo`, 'abrir ' + f); };
+    await b.clic('#buscar-q'); await b.escribir('marea'); await b.tecla('Enter');
+    await b.espera("document.querySelectorAll('#lista-buscar .nav-item').length===3", 'tres resultados');
+    assert.equal(await b.visible('#buscar-por'), false, 'el reemplazo empieza oculto');
+    assert.equal(await q("document.querySelectorAll('#lista-buscar input').length"), 0, 'sin casillas hasta abrir el reemplazo');
+    // abrir el reemplazo: accesible y con vista previa de lo que cambiaría
+    await b.clic('#btn-reemplazo-abrir');
+    assert.equal(await q("document.getElementById('btn-reemplazo-abrir').getAttribute('aria-expanded')"), 'true');
+    assert.equal(await q("document.getElementById('btn-reemplazo-abrir').getAttribute('aria-controls')"), 'buscar-reemplazo');
+    assert.equal(await b.visible('#buscar-por'), true);
+    assert.equal(await q("document.getElementById('btn-reemplazar').disabled"), true, 'sin texto de reemplazo no se puede');
+    await b.clic('#buscar-por'); await b.escribir('\\ola');
+    await b.espera("document.querySelectorAll('#lista-buscar del').length===3&&document.querySelectorAll('#lista-buscar ins').length===3", 'la vista previa');
+    assert.deepEqual(await q("[...document.querySelectorAll('#lista-buscar del')].map((x) => x.textContent)"), ['marea', 'marea', 'Marea']);
+    assert.deepEqual(await q("[...new Set([...document.querySelectorAll('#lista-buscar ins')].map((x) => x.textContent))]"), ['\\ola'], 'la barra va literal');
+    assert.equal(await q("document.querySelectorAll('#lista-buscar input[type=checkbox]:checked').length"), 5, '3 resultados y 2 ficheros, todo marcado');
+    await b.espera("document.getElementById('btn-reemplazar').textContent==='Reemplazar 3 en 2 ficheros'&&!document.getElementById('btn-reemplazar').disabled", 'el botón');
+    // quitar un resultado: su fichero queda a medias
+    await b.clic('#lista-buscar input[aria-label="Reemplazar en ' + C1 + ':8"]');
+    await b.espera("document.getElementById('btn-reemplazar').textContent==='Reemplazar 2 en 2 ficheros'", 'dos elegidos');
+    assert.equal(await q("document.querySelector('#lista-buscar input[aria-label^=\"Reemplazar las coincidencias de " + C1 + "\"]').indeterminate"), true);
+    // el aviso de «cambió en disco» no debe salir con el reemplazo
+    await b.clic('#btn-reemplazar');
+    await b.espera("/^2 reemplazos en 2 ficheros/.test(document.getElementById('buscar-estado').textContent)", 'el resumen');
+    assert.equal(e.leer(C1), O1.replace('La marea sube.', 'La \\ola sube.'));
+    assert.equal(e.leer(C2), O2.replace('Marea baja.', '\\ola baja.'));
+    const t1 = await b.texto();
+    assert.ok(t1.includes('La \\ola sube.') && t1.includes('Otra marea.'), 'el documento a la vista se ha recargado');
+    assert.equal(await q('window.__editor.state.dirty'), false);
+    assert.equal(await q("document.getElementById('btn-reemplazo-deshacer').offsetParent!==null"), true, 'se ofrece deshacer');
+    // el de segundo plano también está al día y no avisa de nada
+    await pestana(C2);
+    assert.ok((await b.texto()).includes('\\ola baja.'));
+    assert.ok(!/había cambiado/.test(await b.txt('mensaje')), 'sin aviso de cambio externo');
+    assert.equal(await b.visible('#aviso-disco'), false);
+    // Deshacer
+    await b.clic('#btn-reemplazo-deshacer');
+    await b.espera("/^Reemplazo deshecho: 2 ficheros restaurados/.test(document.getElementById('buscar-estado').textContent)", 'deshacer');
+    assert.equal(e.leer(C1), O1); assert.equal(e.leer(C2), O2);
+    assert.ok((await b.texto()).includes('Marea baja.'), 'el documento a la vista vuelve a como estaba');
+    assert.equal(await q("document.getElementById('buscar-deshacer').hidden"), true);
+    // con más de 500 coincidencias no se reemplaza
+    e.escribir(C2, 'x '.repeat(600) + '\n');
+    await b.clic('#buscar-q'); await b.ev("document.getElementById('buscar-q').select();1"); await b.escribir('x'); await b.tecla('Enter');
+    await b.espera("/límite de 500/.test(document.getElementById('buscar-estado').textContent)", 'el límite');
+    assert.equal(await q("document.getElementById('btn-reemplazar').disabled"), true);
+    assert.match(await b.txt('buscar-estado'), /afina la búsqueda/);
+  }, { ficheros: { ...MINITESIS, [C1]: MINITESIS[C1] + 'La marea sube.\nOtra marea.\n', [C2]: MINITESIS[C2] + 'Marea baja.\n' } }],
   ['los colores con poco contraste ya llegan a 4,5 (texto) y 3 (marcas) en los dos temas', async (b) => {
     await b.fichero(C1);
     await b.alFinal(); await b.escribir('\n% un comentario');

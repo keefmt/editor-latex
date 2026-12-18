@@ -2838,41 +2838,222 @@
     cm.on('swapDoc', () => { if (busAbierta()) buscarAqui(false); });
   }
 
-  // --- Buscar en toda la tesis
-  async function buscarTesis() {
+  // --- Buscar en toda la tesis, y reemplazar
+  // Las coincidencias elegidas se envían con el texto que se vio al buscar: el servidor comprueba que sigue ahí.
+  const REEM = {
+    res: [], consulta: null, desmarcadas: new Set(), limite: false, nota: '',
+    ultimo: null,        // id del último reemplazo que se puede deshacer
+    ocupado: false, pendiente: false, seq: 0, timer: null,
+    filas: [], ficheros: new Map(),
+  };
+  const claveRes = (it) => it.fichero + ':' + it.linea + ':' + it.col;
+  const coincidenciaDe = (it) => it.texto.slice(it.col - 1 - it.desde, it.col - 1 - it.desde + it.len);
+  const reemplazoAbierto = () => !$('buscar-reemplazo').hidden;
+  const hayPor = () => reemplazoAbierto() && $('buscar-por').value !== '';
+  const elegida = (it) => !REEM.desmarcadas.has(claveRes(it)) && coincidenciaDe(it).length === it.len;
+  const plural = (n, uno, varios) => n + ' ' + (n === 1 ? uno : varios);
+
+  async function buscarTesis(conservar, nota) {
     const q = $('buscar-q').value;
     const est = $('buscar-estado'), cont = $('lista-buscar');
-    if (!q) { est.textContent = 'Escribe algo que buscar.'; cont.textContent = ''; return; }
+    const mia = ++REEM.seq;
+    est.title = '';
+    if (!conservar) REEM.desmarcadas.clear();
+    REEM.nota = nota || '';
+    if (!q) {
+      est.textContent = 'Escribe algo que buscar.'; cont.textContent = ''; REEM.res = []; REEM.pendiente = false;
+      actualizarSeleccion();
+      return;
+    }
     await guardarSiSucio();   // la búsqueda lee del disco
     est.textContent = 'Buscando…';
-    const url = '/api/search?q=' + encodeURIComponent(q) + '&re=' + ($('buscar-re').checked ? 1 : 0)
-      + '&mayus=' + ($('buscar-mayus').checked ? 1 : 0);
+    const consulta = { q, re: $('buscar-re').checked, mayus: $('buscar-mayus').checked };
+    const por = hayPor() ? $('buscar-por').value : null;
+    const url = '/api/search?q=' + encodeURIComponent(q) + '&re=' + (consulta.re ? 1 : 0) + '&mayus=' + (consulta.mayus ? 1 : 0)
+      + (por === null ? '' : '&por=' + encodeURIComponent(por));
     const r = await api('GET', url);
+    if (mia !== REEM.seq) return;   // ya hay otra búsqueda más reciente
+    REEM.pendiente = false;
+    if (!r.ok) {
+      cont.textContent = ''; REEM.res = []; est.textContent = errTxt(r);
+      actualizarSeleccion();
+      return;
+    }
+    REEM.res = Array.isArray(r.data) ? r.data : [];
+    REEM.consulta = consulta;
+    REEM.limite = REEM.res.length >= 500;
+    pintarBusqueda();
+  }
+
+  function pintarBusqueda() {
+    const est = $('buscar-estado'), cont = $('lista-buscar');
+    const res = REEM.res, grupos = grupoPorFichero(res), reemplazando = reemplazoAbierto();
+    const vista = hayPor();
     cont.textContent = '';
-    if (!r.ok) { est.textContent = errTxt(r); return; }
-    const res = Array.isArray(r.data) ? r.data : [];
-    const grupos = grupoPorFichero(res);
-    est.textContent = res.length
+    REEM.filas = []; REEM.ficheros = new Map();
+    const conteo = res.length
       ? res.length + (res.length === 1 ? ' resultado' : ' resultados') + ' en ' + grupos.size
-        + (grupos.size === 1 ? ' fichero' : ' ficheros') + (res.length >= 500 ? ' (límite de 500)' : '')
+        + (grupos.size === 1 ? ' fichero' : ' ficheros') + (REEM.limite ? ' (límite de 500)' : '')
       : 'Sin resultados.';
+    est.textContent = REEM.nota || conteo + (reemplazando && REEM.limite ? '. Para reemplazar, afina la búsqueda: hay demasiadas coincidencias.' : '');
     for (const [fichero, items] of grupos) {
+      const chkF = el('input', { type: 'checkbox', 'aria-label': 'Reemplazar las coincidencias de ' + fichero });
+      chkF.addEventListener('click', (e) => e.stopPropagation());
+      chkF.addEventListener('keydown', (e) => e.stopPropagation());
+      chkF.addEventListener('change', () => {
+        for (const f of REEM.filas) if (f.it.fichero === fichero && !f.chk.disabled) {
+          if (chkF.checked) REEM.desmarcadas.delete(claveRes(f.it)); else REEM.desmarcadas.add(claveRes(f.it));
+        }
+        actualizarSeleccion();
+      });
+      REEM.ficheros.set(fichero, chkF);
       const det = el('details', { class: 'nav-grupo', open: true },
-        el('summary', { text: fichero + ' (' + items.length + ')' }));
+        el('summary', null, reemplazando ? chkF : null, el('span', { text: fichero + ' (' + items.length + ')' })));
       for (const it of items) {
         const lead = it.texto.length - it.texto.replace(/^\s+/, '').length;
         const txt = it.texto.slice(lead);
         const a = it.col - 1 - it.desde - lead, b = a + it.len;
-        const cuerpo = a >= 0 && a < txt.length
-          ? [(it.desde ? '…' : '') + txt.slice(0, a), el('mark', { text: txt.slice(a, b) }), txt.slice(b) + (it.recortado ? '…' : '')]
-          : [txt];
-        det.append(filaNav('', () => { openFile(it.fichero, it.linea, { col: it.col, len: it.len }); },
-          el('span', { class: 'nav-n', text: String(it.linea) }), el('span', null, ...cuerpo)));
+        const dentro = a >= 0 && a < txt.length;
+        const marca = dentro && vista && typeof it.nuevo === 'string'
+          ? [el('del', { text: txt.slice(a, b) }), el('ins', { text: it.nuevo })]
+          : dentro ? [el('mark', { text: txt.slice(a, b) })] : [];
+        const cuerpo = dentro ? [(it.desde ? '…' : '') + txt.slice(0, a), ...marca, txt.slice(b) + (it.recortado ? '…' : '')] : [txt];
+        const fila = filaNav('', () => { openFile(it.fichero, it.linea, { col: it.col, len: it.len }); },
+          el('span', { class: 'nav-n', text: String(it.linea) }), el('span', null, ...cuerpo));
+        if (!reemplazando) { det.append(fila); continue; }
+        const posible = coincidenciaDe(it).length === it.len;
+        const chk = el('input', {
+          type: 'checkbox', 'aria-label': 'Reemplazar en ' + it.fichero + ':' + it.linea, disabled: !posible,
+          title: posible ? null : 'La coincidencia es demasiado larga para reemplazarla desde aquí',
+        });
+        chk.addEventListener('change', () => {
+          if (chk.checked) REEM.desmarcadas.delete(claveRes(it)); else REEM.desmarcadas.add(claveRes(it));
+          actualizarSeleccion();
+        });
+        REEM.filas.push({ it, chk });
+        det.append(el('div', { class: 'bus-fila' }, chk, fila));
       }
       cont.append(det);
     }
+    actualizarSeleccion();
   }
-  $('form-buscar').addEventListener('submit', (e) => { e.preventDefault(); buscarTesis(); });
+
+  // Casillas, estado de las de cada fichero y texto del botón «Reemplazar N en M ficheros»
+  function actualizarSeleccion() {
+    const boton = $('btn-reemplazar');
+    const porFichero = new Map();
+    let n = 0;
+    for (const { it, chk } of REEM.filas) {
+      const e = elegida(it);
+      chk.checked = e;
+      const c = porFichero.get(it.fichero) || { si: 0, total: 0 };
+      c.total++; if (e) c.si++;
+      porFichero.set(it.fichero, c);
+      if (e) n++;
+    }
+    for (const [f, c] of porFichero) {
+      const chk = REEM.ficheros.get(f);
+      chk.checked = c.si === c.total;
+      chk.indeterminate = c.si > 0 && c.si < c.total;
+    }
+    const m = [...porFichero.values()].filter((c) => c.si).length;
+    boton.textContent = n ? 'Reemplazar ' + n + ' en ' + plural(m, 'fichero', 'ficheros') : 'Reemplazar';
+    boton.disabled = !(n && hayPor() && !REEM.limite && !REEM.pendiente && !REEM.ocupado);
+    $('btn-reemplazo-deshacer').disabled = REEM.ocupado;
+    $('buscar-deshacer').hidden = !REEM.ultimo;
+  }
+
+  function mostrarReemplazo(abrir) {
+    $('buscar-reemplazo').hidden = !abrir;
+    const b = $('btn-reemplazo-abrir');
+    b.setAttribute('aria-expanded', abrir ? 'true' : 'false');
+    b.setAttribute('aria-label', abrir ? 'Ocultar reemplazar' : 'Mostrar reemplazar');
+    b.title = abrir ? 'Ocultar reemplazar' : 'Reemplazar en el proyecto';
+    if (REEM.res.length || $('buscar-q').value) {
+      if (abrir && hayPor()) { REEM.pendiente = true; buscarTesis(true, REEM.nota); } else pintarBusqueda();
+    }
+    if (abrir) $('buscar-por').focus(); else $('buscar-q').focus();
+  }
+  $('btn-reemplazo-abrir').addEventListener('click', () => mostrarReemplazo($('buscar-reemplazo').hidden));
+  $('buscar-por').addEventListener('input', () => {
+    if (!$('buscar-q').value || !REEM.consulta) { actualizarSeleccion(); return; }
+    REEM.pendiente = true; actualizarSeleccion();   // el botón espera a que la vista previa sea la del texto actual
+    clearTimeout(REEM.timer);
+    REEM.timer = setTimeout(() => buscarTesis(true), 300);
+  });
+  $('buscar-por').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); mostrarReemplazo(false); } });
+
+  // Recarga lo que se ha cambiado en disco sin pasar por el aviso de «cambió en disco»
+  async function recargarCambiados(ficheros) {
+    for (const path of ficheros) {
+      const e = abiertos.get(path);
+      if (!e) continue;
+      if (path !== state.path) { e.doc = null; e.hash = null; continue; }   // se lee del disco al volver a ella
+      const r = await api('GET', '/api/file?path=' + encodeURIComponent(path), undefined, T_FICHERO);
+      if (!r.ok) continue;
+      state.noUtf8 = r.data.utf8 === false;
+      cargarTexto(r.data.text, r.data.hash, true);   // Ctrl+Z vuelve al texto de antes
+      borrarBorrador(path);
+      fallo(null);
+    }
+    invalidarEntrega();
+    refrescarCompletions(); cargarArbol(); programarTodos(); programarRecursos(); refrescarMeta();
+  }
+
+  // Guarda lo abierto, hace la operación (que devuelve {ok, status, data}) y deja todo al día. -> la respuesta o null
+  async function operarEnProyecto(operacion, ficheros) {
+    if (REEM.ocupado || state.abriendo || state.conflictOpen) return null;
+    REEM.ocupado = true; actualizarSeleccion();
+    state.abriendo = true; actualizarBloqueo();   // nada se teclea mientras tanto, y el sondeo de disco espera
+    try {
+      if (!(await guardarSiSucio())) { $('buscar-estado').textContent = 'No se ha hecho nada: no se pudo guardar el documento abierto.'; return null; }
+      const r = await operacion();
+      if (!r.ok) { $('buscar-estado').textContent = errTxt(r); if (r.status === 404) REEM.ultimo = null; return null; }
+      await recargarCambiados(ficheros(r.data));
+      return r;
+    } finally { REEM.ocupado = false; state.abriendo = false; actualizarBloqueo(); actualizarSeleccion(); }
+  }
+
+  function resumenSaltados(saltados) {
+    if (!saltados.length) return '';
+    const motivos = [...new Set(saltados.map((s) => s.motivo))];
+    return ' · ' + plural(saltados.length, 'saltado', 'saltados') + (motivos.length === 1 ? ' (' + motivos[0] + ')' : '');
+  }
+
+  async function reemplazarSeleccion() {
+    const sel = REEM.res.filter(elegida);
+    if (!sel.length || REEM.limite || !hayPor() || REEM.pendiente || !REEM.consulta) return;
+    const c = REEM.consulta;
+    const cuerpo = {
+      q: c.q, re: c.re, mayus: c.mayus, por: $('buscar-por').value,
+      items: sel.map((it) => ({ fichero: it.fichero, linea: it.linea, col: it.col, len: it.len, texto_coincidencia: coincidenciaDe(it) })),
+    };
+    const r = await operarEnProyecto(() => api('POST', '/api/reemplazar', cuerpo, 60000), (d) => d.cambiados.map((x) => x.fichero));
+    if (!r) return;
+    const d = r.data, total = d.cambiados.reduce((s, x) => s + x.n, 0);
+    if (d.deshacer_id) REEM.ultimo = d.deshacer_id;
+    const nota = (total ? plural(total, 'reemplazo', 'reemplazos') + ' en ' + plural(d.cambiados.length, 'fichero', 'ficheros') : 'No se ha reemplazado nada')
+      + resumenSaltados(d.saltados);
+    mensaje(nota, !total);
+    await buscarTesis(false, nota);
+    $('buscar-estado').title = d.saltados.map((s) => s.fichero + ':' + s.linea + ' ' + s.motivo).join('\n');
+  }
+
+  async function deshacerReemplazo() {
+    const id = REEM.ultimo;
+    if (!id) return;
+    const r = await operarEnProyecto(() => api('POST', '/api/reemplazar_deshacer', { deshacer_id: id }, 60000), (d) => d.restaurados.map((x) => x.fichero));
+    if (!r) { actualizarSeleccion(); return; }
+    REEM.ultimo = null;
+    const d = r.data;
+    const nota = 'Reemplazo deshecho: ' + plural(d.restaurados.length, 'fichero restaurado', 'ficheros restaurados') + resumenSaltados(d.saltados);
+    mensaje(nota, !d.restaurados.length);
+    await buscarTesis(false, nota);
+    $('buscar-estado').title = d.saltados.map((s) => s.fichero + ' ' + s.motivo).join('\n');
+  }
+  $('btn-reemplazar').addEventListener('click', reemplazarSeleccion);
+  $('btn-reemplazo-deshacer').addEventListener('click', deshacerReemplazo);
+  $('form-buscar').addEventListener('submit', (e) => { e.preventDefault(); REEM.pendiente = false; buscarTesis(); });
   function abrirBuscar() {
     let sel = cm.somethingSelected() ? cm.getSelection() : '';
     if (sel.includes('\n')) sel = '';

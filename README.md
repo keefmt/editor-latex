@@ -123,7 +123,7 @@ La columna izquierda tiene cinco pestañas:
 | Ficheros | Documentos del proyecto, con palabras y pendientes. `main.tex` y el preámbulo están en el grupo «estructura», plegado |
 | Esquema | Secciones del fichero abierto |
 | Pendientes | Todos los `\todo` del proyecto, con autor opcional, filtro por autor y exportación a texto o PDF |
-| Buscar | Búsqueda en todo el proyecto, con expresiones regulares |
+| Buscar | Búsqueda en todo el proyecto, con expresiones regulares, y reemplazo con vista previa y deshacer |
 | Figuras | Figuras y tablas, con vista previa |
 
 Con Ctrl+F y Ctrl+H se busca y se reemplaza en el fichero abierto. Ctrl+K abre una lista con todos los comandos y ficheros:

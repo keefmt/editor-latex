@@ -43,6 +43,7 @@
     <symbol id="i-esquema" viewBox="0 0 16 16"><path d="M2.5 3.5h11M5 7h8.5M5 10.5h8.5M7.5 14h6"/><path d="M2.5 7v.01M2.5 10.5v.01"/></symbol>
     <symbol id="i-todo" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M5.2 8.2l1.9 1.9 3.7-3.9"/></symbol>
     <symbol id="i-imagen" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><circle cx="10.5" cy="6" r="1.2"/><path d="M2.5 12l3.2-3.6 2.3 2.3 1.7-1.7 3.8 3.4"/></symbol>
+    <symbol id="i-reemplazar" viewBox="0 0 16 16"><path d="M2.5 5.5h10M10 3l2.5 2.5L10 8M13.5 10.5h-10M6 8l-2.5 2.5L6 13"/></symbol>
     <symbol id="i-refrescar" viewBox="0 0 16 16"><path d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1"/><path d="M13.5 2.5v2.8h-2.8"/></symbol>
     <symbol id="i-arriba" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4"/></symbol>
     <symbol id="i-abajo" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
@@ -115,6 +116,11 @@
         <div class="buscar-fila">
           <input id="buscar-q" type="text" placeholder="Buscar en el proyecto…" aria-label="Texto a buscar" autocomplete="off" spellcheck="false">
           <button id="btn-buscar" type="submit" class="solo-icono primario" title="Buscar" aria-label="Buscar"><svg class="icono"><use href="#i-buscar"/></svg></button>
+          <button id="btn-reemplazo-abrir" type="button" class="solo-icono" title="Reemplazar en el proyecto" aria-label="Mostrar reemplazar" aria-expanded="false" aria-controls="buscar-reemplazo"><svg class="icono"><use href="#i-reemplazar"/></svg></button>
+        </div>
+        <div id="buscar-reemplazo" class="buscar-fila buscar-reemplazo" hidden>
+          <input id="buscar-por" type="text" placeholder="Reemplazar por…" aria-label="Reemplazar por" autocomplete="off" spellcheck="false">
+          <button id="btn-reemplazar" type="button" class="primario" disabled>Reemplazar</button>
         </div>
         <div class="buscar-opciones">
           <label><input id="buscar-re" type="checkbox"> Regex</label>
@@ -122,6 +128,7 @@
         </div>
       </form>
       <div id="buscar-estado" class="lpanel-estado" role="status"></div>
+      <div id="buscar-deshacer" class="buscar-deshacer" hidden><button id="btn-reemplazo-deshacer" type="button">Deshacer el reemplazo</button></div>
       <div id="lista-buscar" class="lista-nav"></div>
     </div>
     <div id="panel-recursos" class="lpanel" role="tabpanel" aria-label="Figuras y tablas" hidden>

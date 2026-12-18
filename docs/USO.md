@@ -65,6 +65,28 @@ Límites conocidos:
 - Un fichero de más de 20 000 líneas no se analiza; la barra de estado lo avisa («Diagnóstico de referencias desactivado: fichero muy largo»).
 - No sustituye a compilar: LaTeX tiene la última palabra.
 
+### Reemplazar en el proyecto
+
+En la pestaña **Buscar**, el botón con dos flechas (junto a la lupa) abre el campo **Reemplazar por**. Vuelve a pulsarlo o pulsa Esc dentro del campo para ocultarlo.
+
+1. Busca como siempre. Con el campo abierto, cada resultado muestra la vista previa: lo que hay, tachado, y lo que quedaría, resaltado. Se actualiza al escribir.
+2. Cada resultado tiene una casilla, y cada fichero otra que marca o desmarca todos los suyos (queda a medias si eliges solo algunos). Empiezan todas marcadas.
+3. **Reemplazar N en M ficheros** cambia solo lo marcado. Está desactivado mientras no haya texto de reemplazo ni nada marcado.
+
+Sin **Regex**, el texto de reemplazo es literal. Con **Regex**, `$1` a `$9` son los grupos entre paréntesis, `$0` o `$&` es toda la coincidencia y `$$` es un `$`. Las barras invertidas no significan nada: para pasar `marea` a `\textbf{marea}` se busca `(marea)` y se escribe `\textbf{$1}`. Si pides un grupo que la expresión no tiene, se avisa y no se reemplaza.
+
+Seguridad:
+
+- Antes de empezar se guardan los documentos abiertos con cambios; si alguno no se puede guardar, no se hace nada.
+- Solo se tocan los `.tex` del proyecto, los mismos que recorre la búsqueda. Los `.bib` no cambian.
+- El servidor vuelve a comprobar cada coincidencia: si el fichero cambió desde la búsqueda y ya no hay lo mismo en ese sitio, la salta y lo cuenta («2 reemplazos en 1 fichero · 1 saltado»). Pasa el ratón por el resumen para ver cuáles. Los ficheros que no están en UTF-8 también se saltan: conviértelos antes abriéndolos.
+- Antes de escribir un fichero se guarda una copia suya en **Historial**. Se conservan la codificación, la marca BOM y los finales de línea.
+- Los documentos abiertos se recargan solos, sin el aviso de «cambió en disco». En el que tienes a la vista, Ctrl+Z vuelve al texto anterior.
+- Con más de 500 coincidencias no se puede reemplazar: afina la búsqueda.
+- Una expresión regular que tarda demasiado se corta, como en la búsqueda.
+
+**Deshacer el reemplazo** aparece bajo el resumen y devuelve cada fichero a como estaba. Solo se deshace el último reemplazo, y un fichero que hayas modificado después se deja como está (se avisa). El botón se quita al hacer otro reemplazo, al deshacer o al cambiar de proyecto.
+
 ### Vista previa de ecuaciones
 
 Con el cursor dentro de una fórmula de un fichero `.tex`, un globo bajo la línea la dibuja al momento, sin compilar. Detecta `$…$`, `$$…$$`, `\(…\)`, `\[…\]` y los entornos `equation`, `align`, `gather` y `multline` (con o sin asterisco). Se actualiza una fracción de segundo después de teclear o mover el cursor, y desaparece al salir de la fórmula, con Esc, al cambiar de fichero o si la línea sale de la vista. No hace nada en los `.bib` ni en otros ficheros.
@@ -318,7 +340,7 @@ Es una copia para leer o comentar: los cambios hechos en Word no vuelven al LaTe
 | Ctrl+F / Ctrl+H | Buscar / reemplazar en el fichero |
 | F3 / Mayús+F3 | Coincidencia siguiente / anterior, con la búsqueda abierta |
 | Ctrl+F, con el foco en el PDF | Buscar en el PDF |
-| Ctrl+Mayús+F | Buscar en el proyecto |
+| Ctrl+Mayús+F | Buscar en el proyecto (el botón de las dos flechas añade el reemplazo) |
 | Ctrl+B / Ctrl+I | Negrita / cursiva en la selección; al repetir se quita |
 | F12 o Ctrl+clic | Abrir la tabla, la etiqueta, la cita o el fichero que hay bajo el cursor |
 | Tab | Tras insertar una figura, pasar del pie a la etiqueta |
