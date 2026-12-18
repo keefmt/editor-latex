@@ -670,3 +670,7 @@ body.concentrado #editor-wrap .CodeMirror { left: max(0px, calc((100% - var(--an
 .rn-lista del { color: var(--error); background: var(--error-bg); }
 .rn-lista ins { color: var(--ok); background: var(--ok-bg); text-decoration: none; font-weight: 600; }
 .rn-com { color: var(--texto-2); font-style: italic; }
+.rn-resid { margin: var(--s2) 0; color: var(--aviso); background: var(--aviso-bg); border: 1px solid var(--aviso-borde); border-radius: var(--r1); padding: var(--s1) var(--s2); font-size: var(--fs-1); max-height: 18vh; overflow: auto; }
+.rn-resid[hidden] { display: none; }
+.rn-resid-t { margin: 0 0 var(--s1); font-weight: 600; }
+button.primario.inactivo, button.primario.inactivo:hover { background: transparent; color: var(--texto-2); border-color: var(--borde); cursor: not-allowed; }

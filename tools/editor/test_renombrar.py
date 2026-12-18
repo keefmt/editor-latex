@@ -137,9 +137,9 @@ def test_las_claves_con_almohadilla_no_se_tocan(raiz):
 def test_cita_solo_en_tex_y_nunca_en_el_bib(raiz):
     bib = leer(raiz, "bib/tesis.bib")
     p = previa("cita", "k1", "k9")
-    assert "aviso_bib" not in p and "conflicto" not in p
+    assert "aviso_bib" not in p and "conflicto" not in p and p["aviso_fusion"] is True   # k9 ya existe: fusión
     assert [x["linea"] for x in p["apariciones"] if x["fichero"] == "capitulos/03_tres.tex"] == [4, 4, 4, 4]
-    r = renombrar_todo("cita", "k1", "k9")
+    r = renombrar_todo("cita", "k1", "k9", confirmar_fusion=True)
     assert r["saltados"] == []
     assert leer(raiz, "capitulos/03_tres.tex").decode() == (
         "\\chapter{Tres}\n"
@@ -176,7 +176,66 @@ def test_cita_a_una_clave_que_no_esta_en_el_bib_pide_confirmacion(raiz):
 
 def test_cita_a_un_bibitem_de_un_tex_no_avisa(raiz):
     esc("capitulos/04.tex", "\\begin{thebibliography}{9}\n\\bibitem{manual} Un libro.\n\\end{thebibliography}\n", raiz)
-    assert "aviso_bib" not in previa("cita", "k1", "manual")
+    p = previa("cita", "k1", "manual")
+    assert "aviso_bib" not in p and p["aviso_fusion"] is True   # ya es la clave de otra referencia
+
+
+def test_cita_a_una_clave_que_ya_existe_pide_confirmar_la_fusion(raiz):
+    antes = leer(raiz, "capitulos/03_tres.tex")
+    for extra in ({}, {"confirmar_fusion": False}, {"confirmar_sin_bib": True}):
+        with pytest.raises(server.ApiError) as e:
+            renombrar_todo("cita", "k1", "k2", **extra)
+        assert e.value.code == 409 and "fund" in e.value.msg
+    assert leer(raiz, "capitulos/03_tres.tex") == antes
+    assert renombrar_todo("cita", "k1", "k2", confirmar_fusion=True)["ok"]
+    # una clave que no existe pide la otra confirmación, no esta
+    assert "aviso_fusion" not in previa("cita", "k1", "libre") and previa("cita", "k1", "libre")["aviso_bib"]
+    with pytest.raises(server.ApiError) as e:
+        renombrar_todo("cita", "k2", "libre", confirmar_fusion=True)
+    assert "bib" in e.value.msg
+
+
+def test_multicitas_en_todos_los_grupos(raiz):
+    esc("capitulos/04.tex", "\\cites[a]{k1}[b]{k2,k1}\\Textcites{k1}{k3}\\parencites(x)(y)[p]{k1}\\autocites{k2}[ver]{k1}"
+        "\\footcites{k1}\\smartcites{k1}\\supercites{k1}\\Cites{k1}\\newcites{k1}{Titulo}\n", raiz)
+    r = renombrar_todo("cita", "k1", "k9", confirmar_fusion=True)
+    t = leer(raiz, "capitulos/04.tex").decode()
+    assert "k1" in t.split("\\newcites")[1] and t.count("k9") == 8   # \newcites no es una cita
+    assert "{k1}[b]" not in t and "[ver]{k9}" in t and "\\Textcites{k9}{k3}" in t
+    assert r["saltados"] == []
+
+
+def test_bibitem_en_los_tex(raiz):
+    esc("capitulos/04.tex", "\\begin{thebibliography}{9}\n\\bibitem[Uno(2020)]{k1} Un libro.\n\\bibitem{k5} Otro.\n\\end{thebibliography}\n", raiz)
+    renombrar_todo("cita", "k1", "nueva", confirmar_sin_bib=True)
+    assert leer(raiz, "capitulos/04.tex").decode().count("\\bibitem[Uno(2020)]{nueva}") == 1
+    assert leer(raiz, "bib/tesis.bib").decode() == BIB
+
+
+@pytest.mark.parametrize("macro", ["glssymbol", "Glssymbol", "glsdesc", "Glsdesc", "glsname", "Glsname", "glsuseri", "glsuserii",
+                                   "glsuseriii", "glsuseriv", "glsuserv", "glsuservi", "Glsuseri", "glsxtrshort", "glsxtrlong",
+                                   "glsxtrfull", "Glsxtrshort", "Glsxtrfull", "glsxtrshortpl", "glsxtrlongpl", "Glsxtrlongpl"])
+def test_siglas_en_mas_macros(raiz, macro):
+    esc("capitulos/04.tex", f"\\{macro}{{ph}} \\{macro}*[x]{{ph}} \\{macro}{{suelo}}\n", raiz)
+    renombrar_todo("sigla", "ph", "pHs")
+    assert leer(raiz, "capitulos/04.tex").decode() == f"\\{macro}{{pHs}} \\{macro}*[x]{{pHs}} \\{macro}{{suelo}}\n"
+
+
+def test_usos_no_reconocidos_se_avisan_sin_tocarlos(raiz):
+    esc("capitulos/04.tex", "\\figref{a} \\mias{x,a} \\ref{a} \\begin{a} % \\figref{a}\n\\foo[a]{b}\n", raiz)
+    p = previa("etiqueta", "a", "z")
+    assert [(x["fichero"], x["linea"]) for x in p["residuales"] if x["fichero"] == "capitulos/04.tex"] == [("capitulos/04.tex", 1)] * 3 \
+        + [("capitulos/04.tex", 2)]
+    assert all(x["texto"] for x in p["residuales"])
+    assert not any(x["fichero"] == "capitulos/01_uno.tex" and x["linea"] in (1, 2) for x in p["residuales"])   # lo reconocido no
+    antes = leer(raiz, "capitulos/04.tex")
+    renombrar_todo("etiqueta", "a", "z")
+    assert leer(raiz, "capitulos/04.tex").decode() == antes.decode().replace("\\ref{a}", "\\ref{z}")   # solo se avisa
+    assert previa("etiqueta", "a")["residuales"]   # sin nombre nuevo también
+
+
+def test_la_vista_previa_sin_nada_no_avisa_de_usos(raiz):
+    assert previa("etiqueta", "ab", "z")["residuales"] == []
 
 
 # ------------------------------------------------------------ siglas
@@ -200,7 +259,7 @@ def test_sigla_rechaza_una_que_ya_existe(raiz):
 
 
 # ------------------------------------------------------------ nombres no validos
-@pytest.mark.parametrize("nuevo", ["a b", "a\tb", "a\u00a0b", "a,b", "a{b", "a}b", "a#b", "a%b", "a\\b", "x ", " x", "a"])
+@pytest.mark.parametrize("nuevo", ["a b", "a\tb", "a\u00a0b", "a,b", "a{b", "a}b", "a#b", "a%b", "a\\b", "a[b", "a]b", "a=b", "x ", " x", "a"])
 def test_nombres_no_validos(raiz, nuevo):
     antes = leer(raiz, "capitulos/01_uno.tex")
     with pytest.raises(server.ApiError) as e:
@@ -249,6 +308,22 @@ def test_salta_lo_que_cambio_despues_de_la_vista_previa(raiz):
     assert leer(raiz, "capitulos/01_uno.tex").decode().startswith("\\chapter{Uno}\\label{z}\n")
 
 
+def test_salta_lo_que_se_movio_entre_el_escaneo_y_la_escritura(raiz, monkeypatch):
+    p = previa("etiqueta", "a", "z")
+    esperado = [{k: a[k] for k in ("fichero", "linea", "col", "len")} for a in p["apariciones"]]
+    original = server._escanear_clave
+
+    def y_despues_del_escaneo(*a, **k):
+        r = original(*a, **k)
+        esc("capitulos/02_dos.tex", "Una linea nueva delante\n" + CAP2, raiz)   # el escaneo ya no vale para este fichero
+        return r
+    monkeypatch.setattr(server, "_escanear_clave", y_despues_del_escaneo)
+    r = server.api_renombrar_clave({"tipo": "etiqueta", "viejo": "a", "nuevo": "z", "esperado": esperado})
+    assert ("capitulos/02_dos.tex", "cambió desde la vista previa") in {(s["fichero"], s["motivo"]) for s in r["saltados"]}
+    assert leer(raiz, "capitulos/02_dos.tex").decode() == "Una linea nueva delante\n" + CAP2   # nunca se cambia lo que no es la clave
+    assert [c["fichero"] for c in r["cambiados"]] == ["capitulos/01_uno.tex"]
+
+
 def test_una_aparicion_inventada_se_salta(raiz):
     r = server.api_renombrar_clave({"tipo": "etiqueta", "viejo": "a", "nuevo": "z",
                                     "esperado": [{"fichero": "capitulos/02_dos.tex", "linea": 1, "col": 1, "len": 1}]})
@@ -270,14 +345,21 @@ def test_no_pisa_un_fichero_que_cambio_mientras_se_calculaba(raiz, monkeypatch):
     assert r["saltados"]
 
 
-def test_no_utf8_se_salta_y_se_avisa(raiz):
+def test_no_utf8_con_apariciones_no_deja_empezar(raiz):
     (raiz / "capitulos" / "04.tex").write_bytes("a\xf1o \\ref{a}\n".encode("cp1252"))
     p = previa("etiqueta", "a", "z")
     assert p["no_utf8"] == ["capitulos/04.tex"]
-    r = renombrar_todo("etiqueta", "a", "z")
-    assert [s["fichero"] for s in r["saltados"]] == ["capitulos/04.tex"]
-    assert "UTF-8" in r["saltados"][0]["motivo"]
-    assert leer(raiz, "capitulos/04.tex") == "a\xf1o \\ref{a}\n".encode("cp1252")
+    antes = {r: leer(raiz, r) for r in ("capitulos/01_uno.tex", "capitulos/02_dos.tex", "capitulos/04.tex")}
+    with pytest.raises(server.ApiError) as e:
+        renombrar_todo("etiqueta", "a", "z")
+    assert e.value.code == 409 and "UTF-8" in e.value.msg and "04.tex" in e.value.msg
+    assert {r: leer(raiz, r) for r in antes} == antes   # ni siquiera los que sí se podían cambiar
+    assert server.leer_deshacer() is None
+
+
+def test_un_no_utf8_sin_la_clave_no_estorba(raiz):
+    (raiz / "capitulos" / "04.tex").write_bytes("a\xf1o sin claves\n".encode("cp1252"))
+    assert renombrar_todo("etiqueta", "a", "z")["ok"]
 
 
 # ------------------------------------------------------------ bytes, historial y deshacer
@@ -300,7 +382,7 @@ def test_copia_en_el_historial_y_deshacer(raiz):
     for rel, raw in antes.items():
         assert any(c for c in historial.copias(server.copias_proyecto(), rel))
         assert leer(raiz, rel) != raw
-    assert server.leer_deshacer()["tipo"] == "renombrar"
+    assert server.leer_deshacer()["tipo"] == "renombrar" and r["tipo"] == "renombrar"
     u = server.api_reemplazar_deshacer({"deshacer_id": r["deshacer_id"]})
     assert u["tipo"] == "renombrar" and u["pendientes"] == 0 and u["saltados"] == []
     assert {x["fichero"] for x in u["restaurados"]} == set(antes)
@@ -322,7 +404,7 @@ def test_renombrar_y_reemplazar_comparten_el_deshacer(raiz):
     q = {"q": "Uno", "re": True, "mayus": True, "por": "Primero",
          "items": [{"fichero": "capitulos/01_uno.tex", "linea": 1, "col": 10, "len": 3, "texto_coincidencia": "Uno"}]}
     r2 = server.api_reemplazar(q)
-    assert r2["deshacer_id"] and server.leer_deshacer()["tipo"] == "reemplazo"
+    assert r2["deshacer_id"] and server.leer_deshacer()["tipo"] == "reemplazo" and r2["tipo"] == "reemplazo"
     with pytest.raises(server.ApiError) as e:   # el del renombrado ya no vale
         server.api_reemplazar_deshacer({"deshacer_id": r1["deshacer_id"]})
     assert e.value.code == 404

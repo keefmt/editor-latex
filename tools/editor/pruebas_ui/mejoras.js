@@ -1029,18 +1029,18 @@ module.exports = [
     assert.match(await b.ev("document.querySelector('#modal .rn-com').parentNode.textContent"), /\(comentario\)/);
     assert.equal(await b.ev("document.getElementById('rn-nuevo').getAttribute('aria-describedby')"), 'rn-aviso');
     assert.equal(await b.ev("document.activeElement.id"), 'rn-nuevo', 'el foco está en el campo');
-    assert.equal(await b.ev("document.querySelector('#modal-botones .primario').disabled"), true, 'sin nombre nuevo no se puede');
+    assert.equal(await b.ev("document.querySelector('#modal-botones .primario').getAttribute('aria-disabled')"), 'true', 'sin nombre nuevo no se puede');
     // nombres no válidos y que ya existen
     await b.escribir('mal nombre');
     await b.espera("/espacios/.test(document.getElementById('rn-aviso').textContent)", 'el aviso de espacios');
-    assert.equal(await b.ev("document.querySelector('#modal-botones .primario').disabled"), true);
+    assert.equal(await b.ev("document.querySelector('#modal-botones .primario').getAttribute('aria-disabled')"), 'true');
     await b.ev("(()=>{const i=document.getElementById('rn-nuevo');i.select();return 1})()");
     await b.escribir('ch:huerto');
     await b.espera("/Ya existe un/.test(document.getElementById('rn-aviso').textContent)", 'el aviso de que ya existe');
-    assert.equal(await b.ev("document.querySelector('#modal-botones .primario').disabled"), true);
+    assert.equal(await b.ev("document.querySelector('#modal-botones .primario').getAttribute('aria-disabled')"), 'true');
     await b.ev("(()=>{const i=document.getElementById('rn-nuevo');i.select();return 1})()");
     await b.escribir('ch:agua');
-    await b.espera("document.querySelectorAll('#modal .rn-fila ins').length===4&&document.querySelector('#modal-botones .primario').textContent==='Renombrar 4 apariciones en 2 ficheros'&&!document.querySelector('#modal-botones .primario').disabled", 'la vista previa con el nombre nuevo');
+    await b.espera("document.querySelectorAll('#modal .rn-fila ins').length===4&&document.querySelector('#modal-botones .primario').textContent==='Renombrar 4 apariciones en 2 ficheros'&&document.querySelector('#modal-botones .primario').getAttribute('aria-disabled')==='false'", 'la vista previa con el nombre nuevo');
     assert.deepEqual(await b.ev("[...new Set([...document.querySelectorAll('#modal .rn-fila ins')].map((x) => x.textContent))]"), ['ch:agua']);
     await b.tecla('Enter');
     await b.espera("document.getElementById('modal-fondo').hidden", 'cerrar el diálogo');
@@ -1068,4 +1068,53 @@ module.exports = [
     await b.tecla('Escape');
     await b.espera("document.getElementById('modal-fondo').hidden", 'cerrar');
   }, { ficheros: { ...MINITESIS, [C1]: MINITESIS[C1] + 'Ver \\ref{ch:riego} aquí.\n% nota \\ref{ch:riego}\n', [C2]: MINITESIS[C2] + 'Vuelve a \\cref{ch:riego,ch:huerto}.\n' } }],
+  ['Renombrar claves: opciones con llaves, fusión de citas con su confirmación, usos no reconocidos y el botón de deshacer según la última operación', async (b, e) => {
+    await b.fichero(C1);
+    await b.espera('!!window.__editor.state.completions.labels_donde', 'las listas del servidor');
+    const en = (txt, sub) => b.ev(`(()=>{const c=window.__editor.cm;let l=0;for(;l<c.lineCount();l++)if(c.getLine(l).includes(${JSON.stringify(txt)}))break;const p={line:l,ch:c.getLine(l).indexOf(${JSON.stringify(sub)})+1};c.focus();c.setCursor(p);return window.__editor.claveRenombrable(p)})()`);
+    assert.deepEqual(await en('\\cite[{\\em ver}]', 'garcia2020'), { tipo: 'cita', clave: 'garcia2020' });
+    assert.deepEqual(await en('\\newacronym[longplural={x}]', 'ph2'), { tipo: 'sigla', clave: 'ph2' });
+    assert.deepEqual(await en('\\newacronym[longplural={x}]', 'longplural'), { tipo: 'sigla', clave: 'ph2' }, 'dentro de las opciones se toma la clave');
+    // citar una clave que ya existe pide una confirmación propia, que se quita al cambiar el nombre
+    await en('\\cite[{\\em ver}]', 'garcia2020');
+    await b.tecla('F2', 8);
+    await titulo(b, 'Renombrar cita «garcia2020»');
+    await b.espera("document.querySelectorAll('#modal .rn-resid .rn-fila').length>=1", 'los usos no reconocidos');
+    assert.match(await b.ev("document.querySelector('#modal .rn-resid').textContent"), /Posibles usos no reconocidos \(revísalos a mano\)[\s\S]*\\mifig/);
+    await b.ev("(()=>{document.getElementById('rn-nuevo').select();return 1})()");
+    await b.escribir('perez2021');
+    await b.espera("document.getElementById('rn-fusion')&&!document.getElementById('rn-fusion').closest('label').hidden", 'la casilla de fusión');
+    assert.equal(await b.ev("document.getElementById('rn-sinbib').closest('label').hidden"), true);
+    assert.equal(await b.ev("document.querySelector('#modal-botones .primario').getAttribute('aria-disabled')"), 'true', 'sin confirmar no se puede');
+    await b.clic('#rn-fusion');
+    await b.espera("document.querySelector('#modal-botones .primario').getAttribute('aria-disabled')==='false'", 'confirmada');
+    await b.clic('#rn-nuevo'); await b.escribir('x');
+    await b.espera("/^Renombrar/.test(document.querySelector('#modal-botones .primario').textContent)&&document.getElementById('rn-fusion').closest('label').hidden", 'otro nombre');
+    assert.equal(await b.ev("document.getElementById('rn-fusion').checked"), false, 'la confirmación no pasa al nombre nuevo');
+    assert.equal(await b.ev("document.getElementById('rn-sinbib').checked"), false);
+    await b.escribir('[');
+    await b.espera("/contener \\[/.test(document.getElementById('rn-aviso').textContent)", '[ no vale');
+    await b.tecla('Escape');
+    await b.espera("document.getElementById('modal-fondo').hidden", 'cerrar');
+    // renombrar una label y luego reemplazar: cada botón dice lo que deshace
+    await en('\\label{ch:huerto}', 'ch:huerto');
+    await b.tecla('F2', 8);
+    await titulo(b, 'Renombrar label «ch:huerto»');
+    await b.ev("(()=>{document.getElementById('rn-nuevo').select();return 1})()");
+    await b.escribir('ch:campo');
+    await b.espera("/^Renombrar \\d+ apari\\S+ en/.test(document.querySelector('#modal-botones .primario').textContent)&&document.querySelector('#modal-botones .primario').getAttribute('aria-disabled')==='false'", 'la vista previa');
+    await b.tecla('Enter');
+    await b.espera("document.getElementById('modal-fondo').hidden&&/ahora es/.test(document.getElementById('buscar-estado').textContent)", 'renombrado');
+    assert.equal(await b.txt('btn-reemplazo-deshacer'), 'Deshacer el renombrado');
+    await b.clic('#buscar-q'); await b.escribir('Tierra'); await b.tecla('Enter');
+    await b.espera("document.querySelectorAll('#lista-buscar .nav-item').length>=1", 'un resultado');
+    await b.clic('#btn-reemplazo-abrir'); await b.clic('#buscar-por'); await b.escribir('Suelo');
+    await b.espera("!document.getElementById('btn-reemplazar').disabled", 'la vista previa del reemplazo');
+    await b.clic('#btn-reemplazar');
+    await b.espera("/^\\d+ reemplazos?/.test(document.getElementById('buscar-estado').textContent)", 'reemplazar');
+    assert.equal(await b.txt('btn-reemplazo-deshacer'), 'Deshacer el reemplazo');
+    await b.clic('#btn-reemplazo-deshacer');
+    await b.espera("/^Reemplazo deshecho/.test(document.getElementById('buscar-estado').textContent)", 'deshacer el reemplazo');
+  }, { ficheros: { ...MINITESIS, [C1]: MINITESIS[C1] + 'Ver \\cite[{\\em ver}]{garcia2020} y \\mifig{garcia2020}.\n\\newacronym[longplural={x}]{ph2}{pH}{p}\n',
+    'bib/tesis.bib': MINITESIS['bib/tesis.bib'] + '\n@book{perez2021,\n  author = {Pérez, Luis},\n  title = {Otro},\n  year = {2021},\n}\n' } }],
 ];

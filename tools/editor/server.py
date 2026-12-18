@@ -966,7 +966,7 @@ def _escribir_ediciones(leidos, saltados, tipo, motivo_cambio="cambió desde la 
                 limpiar_deshacer({"ultimo.json", *(f.get("antes") for f in (previo or {}).get("ficheros", []))})
         except OSError:
             ident = None   # reemplazado, pero sin poder deshacerlo desde aqui: quedan las copias del historial
-    return {"ok": True, "cambiados": cambiados, "saltados": saltados, "deshacer_id": ident}
+    return {"ok": True, "cambiados": cambiados, "saltados": saltados, "deshacer_id": ident, "tipo": tipo}
 
 
 def api_reemplazar_deshacer(b):
@@ -1026,6 +1026,9 @@ def _deshacer(ident):
 # ------------------------------------------------------------ renombrar labels, citas y siglas
 MAX_RENOMBRAR = 2000   # apariciones de una clave que se renombran de una vez
 MSG_BIB = "La clave nueva no está en ningún .bib del proyecto: las citas quedarían sin entrada."
+MSG_FUSION = ("La clave nueva ya existe en la bibliografía: renombrar fundiría dos referencias distintas "
+              "en una (las citas de la clave actual pasarían a citar la otra).")
+MAX_RESIDUALES = 50
 
 
 def _datos_renombrar(b, con_nuevo):
@@ -1052,10 +1055,11 @@ def _claves_bib():
     return claves
 
 
-def _escanear_clave(tipo, viejo, nuevo):
+def _escanear_clave(tipo, viejo, nuevo, residuales=False):
     """Recorre los .tex del proyecto. -> (apariciones por fichero {rel: [..]}, ficheros que no son UTF-8,
-    conflicto o None, aviso_bib). Una sola lectura de cada fichero, sin escribir nada."""
-    por_fichero, no_utf8, existe, bibitems = {}, [], False, set()
+    conflicto o None, avisos {aviso_bib, aviso_fusion}, usos no reconocidos). Una sola lectura de cada fichero,
+    sin escribir nada. Con una cita nueva: aviso_bib si no esta en ningun .bib ni \\bibitem, y aviso_fusion si ya esta."""
+    por_fichero, no_utf8, existe, bibitems, resid = {}, [], False, set(), []
     for rel, f in tex_proyecto():
         try:
             raw = f.read_bytes()
@@ -1072,34 +1076,43 @@ def _escanear_clave(tipo, viejo, nuevo):
             por_fichero[rel] = aps
             if not utf8:
                 no_utf8.append(rel)
+        if residuales and len(resid) < MAX_RESIDUALES:
+            lineas = texto.split("\n")
+            for a in renombrar.residuales(texto, viejo, {(x["linea"], x["col"]) for x in aps}):
+                linea = lineas[a["linea"] - 1]
+                desde = max(0, a["col"] - 1 - ANTES_TROZO) if len(linea) > MAX_TROZO else 0
+                resid.append({**a, "fichero": rel, "texto": linea[desde:desde + MAX_TROZO], "desde": desde,
+                              "recortado": desde + MAX_TROZO < len(linea), "comentario": False})
         if nuevo is None:
             continue
         if tipo == "cita":
             bibitems.update(k for k in (m.strip() for m in RE_BIBITEM.findall(renombrar.separar(texto)[0])) if k and "#" not in k)
         else:
             existe = existe or nuevo in renombrar.definidas(texto, tipo)
-    conflicto = aviso_bib = None
+    conflicto, avisos = None, {"aviso_bib": False, "aviso_fusion": False}
     if nuevo is not None and tipo == "cita":
-        aviso_bib = nuevo not in _claves_bib() | bibitems
+        ya = nuevo in _claves_bib() | bibitems
+        avisos = {"aviso_bib": not ya, "aviso_fusion": ya}
     elif nuevo is not None and existe:
         conflicto = (f"Ya existe un \\label{{{nuevo}}} en el proyecto." if tipo == "etiqueta"
                      else f"Ya existe una sigla llamada «{nuevo}».")
-    return por_fichero, no_utf8, conflicto, aviso_bib
+    return por_fichero, no_utf8, conflicto, avisos, resid[:MAX_RESIDUALES]
 
 
 def api_renombrar_clave_previa(b):
     """Que cambiaria al renombrar una clave: cada aparicion con un trozo de su linea. No escribe nada."""
     tipo, viejo, nuevo = _datos_renombrar(b, None)
-    por_fichero, no_utf8, conflicto, aviso_bib = _escanear_clave(tipo, viejo, nuevo)
+    por_fichero, no_utf8, conflicto, avisos, resid = _escanear_clave(tipo, viejo, nuevo, residuales=True)
     total = sum(len(v) for v in por_fichero.values())
     if total > MAX_RENOMBRAR:
         raise ApiError(400, f"Demasiadas apariciones ({total}; máximo {MAX_RENOMBRAR}).")
     aps = [a for lista in por_fichero.values() for a in lista]
-    r = {"apariciones": aps, "ficheros": len(por_fichero), "no_utf8": no_utf8}
+    r = {"apariciones": aps, "ficheros": len(por_fichero), "no_utf8": no_utf8, "residuales": resid}
     if conflicto:
         r["conflicto"] = conflicto
-    if aviso_bib:
-        r["aviso_bib"] = True
+    for k, v in avisos.items():
+        if v:
+            r[k] = True
     return r
 
 
@@ -1122,15 +1135,21 @@ def api_renombrar_clave(b):
             raise ApiError(400, f"{it['fichero']} no es un fichero .tex del proyecto")
         por_fichero.setdefault(permitidos[rel.lower()], []).append(
             {"fichero": permitidos[rel.lower()], "linea": it["linea"], "col": it["col"], "len": it["len"]})
-    return con_ficheros(_renombrar_clave, tipo, viejo, nuevo, b.get("confirmar_sin_bib") is True, por_fichero)
+    return con_ficheros(_renombrar_clave, tipo, viejo, nuevo, b.get("confirmar_sin_bib") is True,
+                        b.get("confirmar_fusion") is True, por_fichero)
 
 
-def _renombrar_clave(tipo, viejo, nuevo, confirmado, esperado):
-    por_fichero, _, conflicto, aviso_bib = _escanear_clave(tipo, viejo, nuevo)   # lo de ahora, no lo de la vista previa
+def _renombrar_clave(tipo, viejo, nuevo, sin_bib, fusion, esperado):
+    por_fichero, no_utf8, conflicto, avisos, _ = _escanear_clave(tipo, viejo, nuevo)   # lo de ahora, no lo de la vista previa
     if conflicto:
         raise ApiError(409, conflicto)
-    if aviso_bib and not confirmado:
+    if no_utf8:   # un renombrado a medias deja referencias rotas: no se empieza
+        raise ApiError(409, "No se ha cambiado nada: " + ", ".join(no_utf8) + " no está en UTF-8. "
+                       "Ábrelo en el editor y conviértelo antes.")
+    if avisos["aviso_bib"] and not sin_bib:
         raise ApiError(409, MSG_BIB + " Confirma que quieres renombrarla igualmente.")
+    if avisos["aviso_fusion"] and not fusion:
+        raise ApiError(409, MSG_FUSION + " Confirma que quieres fundirlas.")
     saltados, leidos = [], {}
     for rel in sorted(set(esperado) | set(por_fichero)):
         its, actuales = esperado.get(rel, []), {(a["linea"], a["col"]): a for a in por_fichero.get(rel, [])}
@@ -1147,7 +1166,9 @@ def _renombrar_clave(tipo, viejo, nuevo, confirmado, esperado):
             if (it["linea"], it["col"]) in vistos:
                 continue   # repetida
             vistos.add((it["linea"], it["col"]))
-            if (it["linea"], it["col"]) in actuales:
+            a = it["col"] - 1   # sobre las lineas que se van a escribir, no solo sobre lo que vio el escaneo
+            if (it["linea"], it["col"]) in actuales and it["linea"] <= len(lineas) \
+                    and lineas[it["linea"] - 1][a:a + len(viejo)] == viejo:
                 validos.append((it, nuevo))
             else:
                 _saltar(saltados, it, "cambió desde la vista previa")

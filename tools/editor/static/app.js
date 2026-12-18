@@ -495,8 +495,10 @@
       if (en < m.index || en > m.index + m[0].length) continue;
       const [, tipo, donde] = tipos.find(([re]) => re.test(m[1])) || [];
       if (!tipo) continue;
+      // las opciones [..] pueden llevar llaves ([longplural={x}], [{\em ver}]): no son argumentos
+      const orden = donde === 'corchetes' ? m[0] : m[0].replace(/\[[^\]]*\]/g, (s) => ' '.repeat(s.length));
       const rx = donde === 'corchetes' ? /\[([^\]]*)\]/g : /\{([^{}]*)\}/g;
-      let args = [...m[0].matchAll(rx)].map((a) => ({ ini: m.index + a.index + 1, txt: a[1] }));
+      let args = [...orden.matchAll(rx)].map((a) => ({ ini: m.index + a.index + 1, txt: a[1] }));
       if (donde === 'primera') args = args.slice(0, 1);
       const a = args.find((x) => en >= x.ini && en <= x.ini + x.txt.length) || args[0];
       if (!a) continue;
@@ -1839,7 +1841,7 @@
   function nombreClaveInvalido(nuevo, viejo, tipo) {
     if (!nuevo) return '';
     if (/\s/.test(nuevo)) return 'El nombre nuevo no puede tener espacios.';
-    const malos = [...',{}#%\\'].filter((c) => nuevo.includes(c));
+    const malos = [...',{}#%\\[]='].filter((c) => nuevo.includes(c));
     if (malos.length) return 'El nombre nuevo no puede contener ' + malos.join(' ');
     if (nuevo === viejo) return 'El nombre nuevo es igual al actual.';
     if (tipo === 'cita' && nuevo === '*') return 'El nombre nuevo no puede ser *.';
@@ -1862,15 +1864,19 @@
     if (!d) { mensaje('Pon el cursor en una clave: un \\label, una referencia, una cita o una sigla.', true); return; }
     if (!(await guardarSiSucio())) { mensaje('No se ha hecho nada: no se pudo guardar el documento abierto.', true); return; }
     const { tipo, clave: viejo } = d;
-    const V = { seq: 0, datos: null, usado: null, timer: null, hecho: null };   // usado: el nombre con que se calculó la vista previa
+    const V = { puede: false, seq: 0, datos: null, usado: null, timer: null, hecho: null };   // usado: el nombre con que se calculó la vista previa
     const inp = el('input', { type: 'text', id: 'rn-nuevo', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'rn-aviso', value: viejo });
     const aviso = el('div', { id: 'rn-aviso', class: 'rn-aviso', role: 'status', 'aria-live': 'polite' });
     const sinBib = el('input', { type: 'checkbox', id: 'rn-sinbib' });
     const filaBib = el('label', { class: 'rn-sinbib', hidden: true }, sinBib, ' La clave nueva no está en ningún .bib: renombrar igualmente');
+    const sinFusion = el('input', { type: 'checkbox', id: 'rn-fusion' });
+    const filaFusion = el('label', { class: 'rn-sinbib', hidden: true }, sinFusion,
+      ' La clave nueva ya existe en la bibliografía: se fundirían dos referencias distintas. Renombrar igualmente');
+    const resid = el('div', { class: 'rn-resid', hidden: true });
     const lista = el('div', { class: 'rn-lista', role: 'region', 'aria-label': 'Apariciones', tabindex: '0' });
     const cuerpo = el('div', null,
       el('p', null, 'Tipo: ', el('strong', { text: NOMBRE_CLAVE[tipo] }), ' · Nombre actual: ', el('code', { text: viejo })),
-      el('label', { class: 'campo', for: 'rn-nuevo' }, 'Nombre nuevo', inp), aviso, filaBib, lista,
+      el('label', { class: 'campo', for: 'rn-nuevo' }, 'Nombre nuevo', inp), aviso, filaBib, filaFusion, lista, resid,
       el('p', { class: 'ayuda', text: 'Solo se cambian las referencias que el editor reconoce (\\ref, \\cref, \\cite, \\gls…); las que usan una macro propia, como \\figref{x}, no, y el diagnóstico las subrayará después. '
         + 'Renombrar y reemplazar comparten un solo «Deshacer»: una operación nueva quita la posibilidad de deshacer la anterior.' }));
     const ok = () => $('modal-botones').querySelector('.primario');
@@ -1885,6 +1891,13 @@
       if (D && !aps.length) msgs.push('No hay apariciones de «' + viejo + '» que renombrar.');
       aviso.textContent = msgs.join(' ');
       filaBib.hidden = !(D && D.aviso_bib && nuevo);
+      filaFusion.hidden = !(D && D.aviso_fusion && nuevo);
+      resid.textContent = ''; resid.hidden = !(D && D.residuales && D.residuales.length);
+      if (!resid.hidden) {
+        resid.append(el('p', { class: 'rn-resid-t', text: 'Posibles usos no reconocidos (revísalos a mano):' }),
+          ...D.residuales.map((it) => el('div', { class: 'rn-fila' }, el('span', { class: 'nav-n', text: String(it.linea) }),
+            el('span', { text: it.fichero + ': ' + it.texto.trim() }))));
+      }
       lista.textContent = '';
       const grupos = grupoPorFichero(aps);
       for (const [f, its] of grupos) {
@@ -1893,7 +1906,9 @@
       const b = ok();
       if (!b) return;
       b.textContent = aps.length ? 'Renombrar ' + plural(aps.length, 'aparición', 'apariciones') + ' en ' + plural(fich, 'fichero', 'ficheros') : 'Renombrar';
-      b.disabled = !(D && aps.length && nuevo && !D.conflicto && !(D.no_utf8 || []).length && (!D.aviso_bib || sinBib.checked) && !REEM.ocupado);
+      // aria-disabled y no disabled: con un botón desactivado, Esc no cerraría el diálogo
+      V.puede = !!(D && aps.length && nuevo && !D.conflicto && !(D.no_utf8 || []).length && (!D.aviso_bib || sinBib.checked) && (!D.aviso_fusion || sinFusion.checked) && !REEM.ocupado);
+      b.setAttribute('aria-disabled', V.puede ? 'false' : 'true'); b.classList.toggle('inactivo', !V.puede);
     }
     async function cargar() {
       const mia = ++V.seq, nuevo = nuevoValido() ? inp.value : null;
@@ -1903,17 +1918,17 @@
       V.datos = r.data; V.usado = nuevo; pintar();
     }
     inp.addEventListener('input', () => {
-      V.seq++; V.usado = null; pintar();   // el botón espera a la vista previa del nombre actual
+      V.seq++; V.usado = null; sinBib.checked = false; sinFusion.checked = false; pintar();   // las confirmaciones eran de otro nombre; el botón espera a la vista previa del nombre actual
       clearTimeout(V.timer);
       V.timer = setTimeout(cargar, 250);
     });
-    sinBib.addEventListener('change', pintar);
+    sinBib.addEventListener('change', pintar); sinFusion.addEventListener('change', pintar);
     const p = dialogo('Renombrar ' + NOMBRE_CLAVE[tipo] + ' «' + viejo + '»', cuerpo, [
       { texto: 'Cancelar', valor: 'no' },
       { texto: 'Renombrar', valor: 'si', cls: 'primario', alPulsar: async () => {
         const D = V.datos;
-        if (!D || !nuevoValido() || V.usado !== inp.value) return false;
-        const pedido = { tipo, viejo, nuevo: inp.value, confirmar_sin_bib: sinBib.checked,
+        if (!V.puede || !D || !nuevoValido() || V.usado !== inp.value) return false;
+        const pedido = { tipo, viejo, nuevo: inp.value, confirmar_sin_bib: sinBib.checked, confirmar_fusion: sinFusion.checked,
           esperado: D.apariciones.map((a) => ({ fichero: a.fichero, linea: a.linea, col: a.col, len: a.len, comentario: a.comentario })) };
         const r = await operarEnProyecto(() => api('POST', '/api/renombrar_clave', pedido, 60000), (x) => x.cambiados.map((c) => c.fichero), errorDialogo);
         if (!r) { setTimeout(pintar, 0); return false; }
@@ -1921,14 +1936,14 @@
         return true;
       } }], true);
     inp.select();
-    pintar(); ok().disabled = true;
+    pintar();
     cargar();
     await p;
     clearTimeout(V.timer); V.seq++;
     const h = V.hecho;
     if (!h) return;
     const total = h.cambiados.reduce((s, x) => s + x.n, 0);
-    if (h.deshacer_id) { REEM.ultimo = h.deshacer_id; REEM.ultimoTipo = 'renombrar'; }
+    if (h.deshacer_id) { REEM.ultimo = h.deshacer_id; REEM.ultimoTipo = h.tipo || 'renombrar'; }
     const nota = (total ? '«' + viejo + '» ahora es «' + h.nuevo + '»: ' + plural(total, 'aparición', 'apariciones') + ' en ' + plural(h.cambiados.length, 'fichero', 'ficheros')
       : 'No se ha renombrado nada') + resumenSaltados(h.saltados);
     mensaje(nota, !total || h.saltados.length > 0);
@@ -3135,14 +3150,17 @@
 
   // Guarda lo abierto, hace la operación (que devuelve {ok, status, data}) y deja todo al día. -> la respuesta o null
   async function operarEnProyecto(operacion, ficheros, errorEn) {
-    if (REEM.ocupado || state.abriendo || state.conflictOpen) return null;
+    if (REEM.ocupado || state.abriendo || state.conflictOpen) {
+      (errorEn || ((txt) => { $('buscar-estado').textContent = txt; }))('Espera a que termine la operación en curso.');
+      return null;
+    }
     REEM.ocupado = true; actualizarSeleccion();
     state.abriendo = true; actualizarBloqueo();   // nada se teclea mientras tanto, y el sondeo de disco espera
     try {
       const fallo = errorEn || ((txt) => { $('buscar-estado').textContent = txt; });
       if (!(await guardarSiSucio())) { fallo('No se ha hecho nada: no se pudo guardar el documento abierto.'); return null; }
       const r = await operacion();
-      if (!r.ok) { fallo(errTxt(r)); if (r.status === 404) REEM.ultimo = null; return null; }
+      if (!r.ok) { fallo(errTxt(r)); if (r.status === 404) { REEM.ultimo = null; REEM.ultimoTipo = 'reemplazo'; } return null; }
       await recargarCambiados(ficheros(r.data));
       return r;
     } finally { REEM.ocupado = false; state.abriendo = false; actualizarBloqueo(); actualizarSeleccion(); }
@@ -3169,7 +3187,7 @@
     const r = await operarEnProyecto(() => api('POST', '/api/reemplazar', cuerpo, 60000), (d) => d.cambiados.map((x) => x.fichero));
     if (!r) return;
     const d = r.data, total = d.cambiados.reduce((s, x) => s + x.n, 0);
-    if (d.deshacer_id) REEM.ultimo = d.deshacer_id;
+    if (d.deshacer_id) { REEM.ultimo = d.deshacer_id; REEM.ultimoTipo = d.tipo || 'reemplazo'; }
     const nota = (total ? plural(total, 'reemplazo', 'reemplazos') + ' en ' + plural(d.cambiados.length, 'fichero', 'ficheros') : 'No se ha reemplazado nada')
       + resumenSaltados(d.saltados);
     mensaje(nota, !total);
@@ -3183,7 +3201,7 @@
     const r = await operarEnProyecto(() => api('POST', '/api/reemplazar_deshacer', { deshacer_id: id }, 60000), (d) => d.restaurados.map((x) => x.fichero));
     if (!r) { actualizarSeleccion(); return; }
     const d = r.data, ren = d.tipo === 'renombrar', que = ren ? 'Renombrado' : 'Reemplazo';
-    if (!d.pendientes) REEM.ultimo = null;   // si queda algo por un fallo pasajero, se puede reintentar
+    if (!d.pendientes) { REEM.ultimo = null; REEM.ultimoTipo = 'reemplazo'; }   // si queda algo por un fallo pasajero, se puede reintentar
     const nota = (d.pendientes ? que + ' deshecho solo en parte (puedes reintentar): ' : que + ' deshecho: ') + plural(d.restaurados.length, 'fichero restaurado', 'ficheros restaurados') + resumenSaltados(d.saltados);
     mensaje(nota, !d.restaurados.length);
     await buscarTesis(false, nota);
@@ -4491,7 +4509,7 @@
   }
 
   /* ===================== 13. Arranque ===================== */
-  window.__editor = { cm, openFile, state, contarPalabras };
+  window.__editor = { cm, openFile, state, contarPalabras, claveRenombrable: (pos) => claveEn(pos, TIPOS_RENOMBRAR) };
 
   actualizarBloqueo();
   iniciarTema();

@@ -15,14 +15,24 @@ import check_refs as cr  # noqa: E402
 
 TIPOS = ("etiqueta", "cita", "sigla")
 NOMBRES = {"etiqueta": "label", "cita": "cita", "sigla": "sigla"}
-PROHIBIDOS = ",{}#%\\"
+PROHIBIDOS = ",{}#%\\[]="   # los de TeX más [ ] =, que romperían \hyperref[..] y las opciones de \gls
+
+# Solo para el renombrado (check_refs.check() no cambia): lo que check_refs no mira pero es una referencia.
+# \cites{a}{b}[pre][post]{c}: todos los grupos de claves seguidos
+RE_MULTICITA = re.compile(
+    r"\\(?!newcites)[A-Za-z]*[cC]ites\*?((?:(?:\s*\[[^\]]*\]){0,2}\s*\{[^}]*\})+)")
+RE_GRUPO_LLAVES = re.compile(r"\{([^}]*)\}")
+RE_BIBITEM = re.compile(r"\\bibitem\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}")
+RE_GLS_EXTRA = re.compile(
+    r"\\(?:[Gg]lssymbol|[Gg]lsdesc|[Gg]lsname|[Gg]lsuser(?:i|ii|iii|iv|v|vi)|"
+    r"[Gg]lsxtr(?:short|long|full)(?:pl)?)\*?(?:\[[^\]]*\])?\{([^}]*)\}")
 
 # (expresion, grupos con claves). Un grupo puede ser una lista separada por comas.
 PATRONES = {
     "etiqueta": [(cr.RE_LABEL, (1,)), (cr.RE_REF, (1,)), (cr.RE_REFRANGE, (1, 2)), (cr.RE_HYPERREF, (1,)),
                  (cr.RE_REF_EXTRA, (1, 2)), (cr.RE_REFRANGE_EXTRA, (1, 2))],
-    "cita": [(cr.RE_CITE, (1,))],
-    "sigla": [(cr.RE_GLS, (1,)), (cr.RE_GLSDEF, (1,))],
+    "cita": [(cr.RE_CITE, (1,)), (RE_BIBITEM, (1,))],
+    "sigla": [(cr.RE_GLS, (1,)), (RE_GLS_EXTRA, (1,)), (cr.RE_GLSDEF, (1,))],
 }
 # Donde se define una clave (lo que impide que un nombre nuevo ya exista)
 DEFINICION = {"etiqueta": cr.RE_LABEL, "sigla": cr.RE_GLSDEF}
@@ -67,21 +77,27 @@ def separar(texto):
 
 
 def _claves(t, tipo):
-    """-> [(posicion de la clave en t, clave)] de todo lo que ve check_refs para ese tipo, sin repetir posiciones."""
+    """-> [(posicion de la clave en t, clave)] de todo lo que ve check_refs para ese tipo (y algo mas, ver arriba),
+    sin repetir posiciones."""
     res, vistas = [], set()
+
+    def lista(texto, pos):
+        for parte in texto.split(","):
+            clave = parte.strip()
+            donde = pos + len(parte) - len(parte.lstrip())
+            pos += len(parte) + 1
+            if clave and "#" not in clave and donde not in vistas:
+                vistas.add(donde)
+                res.append((donde, clave))
     for rx, grupos in PATRONES[tipo]:
         for m in rx.finditer(t):
             for g in grupos:
-                if m.group(g) is None:
-                    continue
-                pos = m.start(g)
-                for parte in m.group(g).split(","):
-                    clave = parte.strip()
-                    donde = pos + len(parte) - len(parte.lstrip())
-                    pos += len(parte) + 1
-                    if clave and "#" not in clave and donde not in vistas:
-                        vistas.add(donde)
-                        res.append((donde, clave))
+                if m.group(g) is not None:
+                    lista(m.group(g), m.start(g))
+    if tipo == "cita":
+        for m in RE_MULTICITA.finditer(t):
+            for g in RE_GRUPO_LLAVES.finditer(m.group(1)):
+                lista(g.group(1), m.start(1) + g.start(1))
     return res
 
 
@@ -101,6 +117,25 @@ def apariciones(texto, tipo, viejo):
                 res.append({"linea": linea, "col": donde - inicios[linea - 1] + 1, "len": len(viejo),
                             "comentario": comentario})
     return sorted(res, key=lambda a: (a["linea"], a["col"]))
+
+
+def residuales(texto, viejo, conocidas):
+    """Sitios del codigo (no de los comentarios) donde `viejo` va como argumento entre llaves o en una lista
+    ({viejo}, ,viejo}, {a,viejo}...) y no es una aparicion reconocida: probablemente una macro propia.
+    conocidas: {(linea, col)} de apariciones() -> [{linea, col, len}]. Solo se avisa, nunca se cambia."""
+    cod, _ = separar(texto)
+    rx = re.compile(r"(?<=[{,\[])[ \t]*(" + re.escape(viejo) + r")[ \t]*(?=[,}\]])")
+    inicios = [0]
+    for i, c in enumerate(texto):
+        if c == "\n":
+            inicios.append(i + 1)
+    res = []
+    for m in rx.finditer(cod):
+        linea = bisect.bisect_right(inicios, m.start(1))
+        col = m.start(1) - inicios[linea - 1] + 1
+        if (linea, col) not in conocidas:
+            res.append({"linea": linea, "col": col, "len": len(viejo)})
+    return res
 
 
 def definidas(texto, tipo):
