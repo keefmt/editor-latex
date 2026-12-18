@@ -646,7 +646,7 @@ def api_completions():
         for tipo, clave in RE_ENTRADA.findall(texto):
             if tipo.lower() not in ("comment", "string", "preamble"):
                 cites.append(clave)
-    labels = {}
+    labels, donde = {}, {}   # donde: etiqueta -> ficheros (ruta relativa, con /) que la definen
     excl = {"build", "tools", ".git"}
     for f in ROOT.rglob("*.tex"):
         rel = f.relative_to(ROOT).parts
@@ -655,11 +655,12 @@ def api_completions():
         try:
             for k, v in describir_etiquetas(decode(f.read_bytes())).items():
                 labels[k] = v or labels.get(k, "")
+                donde.setdefault(k, []).append("/".join(rel))
         except OSError:
             pass
     todo = "" if tesis else "\n".join(_leer(rel) for rel, _ in fuentes(".tex"))
     return {"bib_firma": firma, "cites": sorted(set(cites)), "citas_info": {c: info.get(c, "") for c in cites}, "labels": sorted(labels),
-            "labels_info": labels, "ficheros": ficheros_referenciables(),
+            "labels_info": labels, "labels_donde": {k: sorted(v) for k, v in donde.items()}, "ficheros": ficheros_referenciables(),
             "macros": extraer_macros(_leer("config/macros.tex") if tesis else todo),
             "siglas": extraer_siglas(_leer("glosario/siglas.tex") if tesis else todo)}
 

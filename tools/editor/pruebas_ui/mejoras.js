@@ -884,4 +884,39 @@ module.exports = [
     await paleta(b, 'entregar');
     await b.espera(`!!${lista}.querySelector('h3')`, 'el informe nuevo');
   }],
+  ['Diagnóstico de referencias: subraya citas, \\ref, labels duplicados y siglas que fallan, se corrige al escribir y se apaga en Ajustes', async (b) => {
+    const poner = (id, v) => b.ev(`(()=>{const c=document.getElementById(${JSON.stringify(id)});c.checked=${JSON.stringify(v)};return 1})()`);
+    const marcas = (cls) => b.ev(`[...document.querySelectorAll('.CodeMirror .${cls}')].map(n=>n.textContent+'|'+n.title)`);
+    const cambiar = (de, a) => b.ev(`(()=>{const c=window.__editor.cm,i=c.getValue().indexOf(${JSON.stringify(de)});c.replaceRange(${JSON.stringify(a)},c.posFromIndex(i),c.posFromIndex(i+${de.length}));return i})()`);
+    await b.fichero(C1);
+    await b.espera('!!window.__editor.state.completions.labels_donde', 'las listas del servidor');
+    assert.equal((await marcas('diag-ref')).length, 0, 'un fichero correcto no lleva marcas');
+    await b.alFinal();
+    await b.ev(`(()=>{const c=window.__editor.cm;c.replaceRange(${JSON.stringify('\n\\cite{noexiste} \\cite{garcia2020} \\ref{nada} \\ref{ch:riego} \\label{ch:riego} \\label{dup:a} \\ref{dup:a}\n\\label{dup:a} \\gls{ph} \\gls{xx} % \\ref{comentada}\n')},{line:c.lastLine(),ch:1e6});return 1})()`);
+    await b.espera("document.querySelectorAll('.CodeMirror .diag-ref-rojo').length===3&&document.querySelectorAll('.CodeMirror .diag-ref-ambar').length===3", 'marcar tras la espera');
+    const rojo = (await marcas('diag-ref-rojo')).join('\n'), ambar = (await marcas('diag-ref-ambar')).join('\n');
+    assert.ok(rojo.includes('noexiste|La cita «noexiste» no está en el .bib'), rojo);
+    assert.ok(rojo.includes('nada|No hay ningún \\label{nada}') && rojo.includes('xx|La sigla «xx»'), rojo);
+    assert.ok(!rojo.includes('garcia2020') && !rojo.includes('comentada') && !rojo.includes('dup:a') && !rojo.includes('|La sigla «ph»'), 'lo correcto y lo comentado no se marca: ' + rojo);
+    assert.ok(ambar.includes('ch:riego|Label duplicado «ch:riego»: también en capitulos/02_riego.tex'), ambar);
+    assert.ok(ambar.includes('dup:a|Label duplicado «dup:a»: también en la línea'), ambar);
+    assert.equal(await b.txt('estado-refs'), '6 referencias con problemas');
+    // otra edición: la marca desaparece
+    await cambiar('\\ref{nada}', '\\ref{ch:huerto}');
+    await b.espera("document.querySelectorAll('.CodeMirror .diag-ref-rojo').length===2", 'quitar la marca arreglada');
+    assert.ok(!(await marcas('diag-ref-rojo')).join('\n').includes('nada'));
+    // un label que se quita de este fichero deja de existir sin esperar a guardar
+    await cambiar('\\label{dup:a} \\ref{dup:a}', '\\ref{dup:a}');
+    await b.espera("document.querySelectorAll('.CodeMirror .diag-ref-ambar').length===1&&document.querySelectorAll('.CodeMirror .diag-ref-rojo').length===2", 'el duplicado interno se resuelve');
+    // apagar el diagnóstico en Ajustes: sin marcas, y al encenderlo vuelven
+    await b.clic('#btn-ajustes'); await titulo(b, 'Ajustes');
+    await poner('aj-diagnostico_refs', false); await b.boton('Guardar');
+    await b.espera("document.getElementById('modal-fondo').hidden&&!document.querySelector('.CodeMirror .diag-ref')&&document.getElementById('estado-refs').textContent===''", 'apagar el diagnóstico');
+    await b.clic('#btn-ajustes'); await titulo(b, 'Ajustes');
+    await poner('aj-diagnostico_refs', true); await b.boton('Guardar');
+    await b.espera("document.querySelectorAll('.CodeMirror .diag-ref').length===3", 'encenderlo otra vez');
+    // en un fichero que no es .tex no hay marcas
+    await b.fichero('bib/tesis.bib');
+    await b.espera("!document.querySelector('.CodeMirror .diag-ref')&&document.getElementById('estado-refs').textContent===''", 'sin marcas en el .bib');
+  }],
 ];

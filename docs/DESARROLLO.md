@@ -42,7 +42,7 @@ Las herramientas se ejecutan como procesos aparte. Si se cierra el servidor dura
 | `tools\editor\chat.py` | Chat: lanza el programa oficial `claude` con la sesión de cada usuario |
 | `tools\editor\asistente\CLAUDE.md` | Instrucciones del chat, que `chat.py` envía en cada mensaje |
 | `tools\editor\plantillas\basico\` | Plantilla «Documento básico» |
-| `tools\editor\static\` | Interfaz: `index.html`, `app.css`, `app.js`, `autocomplete.js`, `ecuaciones.js`, `visor.mjs` y `favicon.svg` |
+| `tools\editor\static\` | Interfaz: `index.html`, `app.css`, `app.js`, `autocomplete.js`, `ecuaciones.js`, `diagnostico_refs.js`, `visor.mjs` y `favicon.svg` |
 | `tools\editor\static\vendor\` | CodeMirror, PDF.js y KaTeX (`vendor\katex\`, con su `LICENSE` y su `VERSION`) |
 
 La aplicación crea estos ficheros, que git ignora:

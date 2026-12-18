@@ -92,7 +92,7 @@
   const errTxt = (r) => (r.data && r.data.error) || ('Error HTTP ' + r.status);
 
   // Ajustes (pantalla Ajustes, guardados por el servidor en config.json). Sin nada guardado, estos: los de siempre
-  const AJ = { tema: 'sistema', letra: 14, ancho: '90', ajuste_linea: true, tabulador: 4, sangria: 2, corrector: true, eq_previa: true,
+  const AJ = { tema: 'sistema', letra: 14, ancho: '90', ajuste_linea: true, tabulador: 4, sangria: 2, corrector: true, eq_previa: true, diagnostico_refs: true,
     autoguardado: true, autoguardado_espera: 2.5, compilacion_max: 300, sumatra: '', historial_cada: 600, historial_copias: 100, bib_cada: 10 };
 
   /* ===================== 2. Estado global ===================== */
@@ -997,8 +997,47 @@
   async function refrescarCompletions() {
     const proy = PROYECTO;
     const r = await api('GET', '/api/completions');
-    if (r.ok && proy === PROYECTO) state.completions = r.data || {};
+    if (r.ok && proy === PROYECTO) { state.completions = r.data || {}; programarDiag(0); }   // lo de otros ficheros pudo cambiar
   }
+  // Diagnóstico de referencias mientras se escribe (citas, \ref, labels duplicados y siglas): la lógica, en
+  // static/diagnostico_refs.js. Marca con subrayado ondulado (markText) y explica el motivo en el title.
+  const DIAG = { timer: null, marcas: [], n: -1 };
+  function limpiarDiag() {
+    if (!DIAG.marcas.length) return;
+    cm.operation(() => { for (const m of DIAG.marcas) m.clear(); });
+    DIAG.marcas = [];
+  }
+  function ejecutarDiag() {
+    const total = (n) => {   // texto de la barra de estado (aria-live): solo cambia si cambia la cuenta
+      if (n === DIAG.n) return;
+      DIAG.n = n;
+      $('estado-refs').textContent = n > 0 ? n + (n === 1 ? ' referencia con problema' : ' referencias con problemas') : '';
+    };
+    if (!AJ.diagnostico_refs || !state.path || !/\.tex$/i.test(state.path) || state.noUtf8 || !$('inicio').hidden) { limpiarDiag(); total(0); return; }
+    const hallazgos = window.TesisDiagRefs.analizar(cm.getValue(), state.completions, state.path);
+    cm.operation(() => {
+      for (const m of DIAG.marcas) m.clear();
+      DIAG.marcas = [];
+      const doc = cm.getDoc();
+      const ini = []; for (let i = 0, p = 0, n = doc.lineCount(); i < n; i++) { ini.push(p); p += doc.getLine(i).length + 1; }
+      const pos = (idx) => {   // índice en el texto -> {line, ch}, por búsqueda binaria
+        let a = 0, b = ini.length - 1;
+        while (a < b) { const mid = (a + b + 1) >> 1; if (ini[mid] <= idx) a = mid; else b = mid - 1; }
+        return { line: a, ch: idx - ini[a] };
+      };
+      for (const h of hallazgos) {
+        DIAG.marcas.push(doc.markText(pos(h.desde), pos(h.hasta), {
+          className: h.tipo === 'duplicado' ? 'diag-ref diag-ref-ambar' : 'diag-ref diag-ref-rojo', title: h.msg, inclusiveLeft: false, inclusiveRight: false }));
+      }
+    });
+    total(hallazgos.length);
+  }
+  function programarDiag(ms) {
+    clearTimeout(DIAG.timer);
+    DIAG.timer = setTimeout(ejecutarDiag, ms == null ? 500 : ms);
+  }
+  cm.on('change', () => programarDiag());
+  cm.on('swapDoc', () => { limpiarDiag(); programarDiag(0); });
   // Un .bib que cambia fuera de la app (Zotero con Better BibTeX): se vigila su huella cada 10 s y al volver a la ventana.
   // El .bib abierto en el editor ya lo cubre el sondeo de cambios en disco (aviso, nunca sobrescribe).
   let vigilandoBib = false;
@@ -2907,6 +2946,7 @@
     lsSet('editor_eq_previa', AJ.eq_previa ? '1' : '0');   // copia para el arranque
     if (EQ.activa !== AJ.eq_previa) { EQ.activa = AJ.eq_previa; if (EQ.activa) { olvidarFalloEq(); programarEq(); } else ocultarEq(); }
     if (!AJ.autoguardado) clearTimeout(autoTimer);
+    programarDiag(0);
     programarBib();
   }
   // Al arrancar. La primera vez pasa al servidor lo que se eligió antes de existir Ajustes (tema, letra y ancho en localStorage)
@@ -2929,7 +2969,7 @@
 
   const SECCIONES_AJ = [
     ['Apariencia', ['tema', 'letra', 'ancho']],
-    ['Editor', ['ajuste_linea', 'tabulador', 'sangria', 'corrector', 'eq_previa']],
+    ['Editor', ['ajuste_linea', 'tabulador', 'sangria', 'corrector', 'eq_previa', 'diagnostico_refs']],
     ['Guardado', ['autoguardado', 'autoguardado_espera']],
     ['Compilación', ['compilacion_max', 'sumatra']],
     ['Copias automáticas de cada fichero (Historial)', ['historial_cada', 'historial_copias']],

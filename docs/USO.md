@@ -47,6 +47,24 @@ En los demás proyectos se listan todos los `.tex` y `.bib`, sin una estructura 
 
 Un fichero que no esté en UTF-8 se abre en solo lectura, con un botón para convertirlo.
 
+### Diagnóstico de referencias mientras escribes
+
+Medio segundo después de dejar de escribir en un `.tex`, el editor subraya con una línea ondulada lo que `Comprobar referencias` también daría por roto. Pasa el ratón por encima para leer el motivo (también queda un resumen en la barra de estado, que un lector de pantalla anuncia).
+
+- **Rojo.** Una cita que no está en el `.bib` (o en un `\bibitem` del propio fichero), un `\ref`, `\cref`, `\eqref`… (y `\crefrange`) a un label que no existe en ningún sitio, y una sigla de `\gls` o `\acr…` que no está definida con `\newacronym` o `\newglossaryentry`.
+- **Ámbar.** Un `\label` repetido en este fichero o ya definido en otro fichero del proyecto. El mensaje dice dónde.
+- Se marca solo la clave, y cada clave de una lista `\cite{a,b}` por separado. El texto comentado (`%`) y las claves con `#` no se miran.
+- El texto del fichero abierto manda sobre lo guardado: un label recién escrito o recién borrado cuenta al momento. Lo que viene de otros ficheros y del `.bib` se actualiza al guardar y cuando la aplicación detecta un cambio en el `.bib`.
+- **Desactivar.** [Ajustes](#ajustes) → Editor → «Diagnóstico de referencias mientras escribes». Se aplica al instante y está activado por defecto.
+
+Límites conocidos:
+
+- Si el proyecto no tiene ningún `.bib` cargado, no se marcan las citas, para no llenar el texto de avisos. Sin ninguna sigla definida, tampoco se marcan las siglas.
+- Solo se reconocen los mismos comandos que `check_refs.py`. Un label usado a través de una macro propia (`\miref{…}`) ni se marca ni cuenta como uso.
+- En la tesis, las siglas se leen de `glosario\siglas.tex`: una sigla definida en otro fichero se marcará como indefinida aunque compile bien.
+- Un fichero de más de 20 000 líneas no se analiza.
+- No sustituye a compilar: LaTeX tiene la última palabra.
+
 ### Vista previa de ecuaciones
 
 Con el cursor dentro de una fórmula de un fichero `.tex`, un globo bajo la línea la dibuja al momento, sin compilar. Detecta `$…$`, `$$…$$`, `\(…\)`, `\[…\]` y los entornos `equation`, `align`, `gather` y `multline` (con o sin asterisco). Se actualiza una fracción de segundo después de teclear o mover el cursor, y desaparece al salir de la fórmula, con Esc, al cambiar de fichero o si la línea sale de la vista. No hace nada en los `.bib` ni en otros ficheros.
@@ -193,6 +211,7 @@ Reúne en un solo sitio lo que se puede cambiar sin tocar código. Se abre desde
 | Ancho del tabulador y sangría | Cuántos espacios ocupa un tabulador y cuántos añade la sangría automática | 4 y 2 |
 | Corrector ortográfico | El corrector del navegador dentro del editor | Activado |
 | Vista previa de ecuaciones | El globo con la ecuación dibujada al poner el cursor dentro (KaTeX) | Activada |
+| Diagnóstico de referencias mientras escribes | Subraya citas, referencias, labels duplicados y siglas que fallan | Activado |
 | Autoguardado y su espera | Guardar solo tras dejar de escribir; si lo apagas, guarda con Ctrl+S (el texto sigue a salvo como borrador) | Activado, 2,5 s |
 | Tiempo máximo de compilación | Cuánto puede durar cada paso (LuaLaTeX, Biber, glosarios) antes de detenerse | 300 s |
 | Ruta de SumatraPDF | El visor externo del menú de compilación; vacío es el que trae la aplicación. Debe ser un `.exe` de este equipo, no de una carpeta de red | Vacío |

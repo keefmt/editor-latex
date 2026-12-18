@@ -21,6 +21,7 @@ ESQUEMA = {
     "sangria": {"tipo": "entero", "def": 2, "min": 1, "max": 8, "etq": "Sangría"},
     "corrector": {"tipo": "si_no", "def": True, "etq": "Corrector ortográfico"},
     "eq_previa": {"tipo": "si_no", "def": True, "etq": "Vista previa de ecuaciones"},
+    "diagnostico_refs": {"tipo": "si_no", "def": True, "etq": "Diagnóstico de referencias mientras escribes"},
     "autoguardado": {"tipo": "si_no", "def": True, "etq": "Autoguardado"},
     "autoguardado_espera": {"tipo": "decimal", "def": 2.5, "min": 1, "max": 30,
                             "etq": "Espera del autoguardado (segundos)"},

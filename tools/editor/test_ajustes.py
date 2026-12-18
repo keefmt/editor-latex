@@ -26,7 +26,7 @@ def test_los_valores_por_defecto_son_los_de_antes(monkeypatch):
     d = ajustes.por_defecto()
     assert d["tema"] == "sistema" and d["letra"] == 14 and d["ancho"] == "90"
     assert d["ajuste_linea"] is True and d["tabulador"] == 4 and d["sangria"] == 2 and d["corrector"] is True
-    assert d["eq_previa"] is True
+    assert d["eq_previa"] is True and d["diagnostico_refs"] is True
     assert d["autoguardado"] is True and d["autoguardado_espera"] == 2.5
     assert d["compilacion_max"] == build._tiempo_maximo() == 300 and d["sumatra"] == ""
     assert d["historial_cada"] == historial.CADA and d["historial_copias"] == historial.RECIENTES
@@ -51,7 +51,7 @@ def test_sin_ajustes_guardados_todo_por_defecto():
 # ------------------------------------------------------------ validación
 @pytest.mark.parametrize("clave,valor", [
     ("tema", "azul"), ("letra", 12), ("letra", 19), ("letra", 14.5), ("letra", True), ("letra", "catorce"),
-    ("ancho", "70"), ("ajuste_linea", "sí"), ("tabulador", 0), ("autoguardado_espera", 0.5),
+    ("ancho", "70"), ("ajuste_linea", "sí"), ("diagnostico_refs", "sí"), ("diagnostico_refs", 1), ("tabulador", 0), ("autoguardado_espera", 0.5),
     ("compilacion_max", 59), ("compilacion_max", 3601), ("sumatra", "SumatraPDF.exe"), ("sumatra", 3), ("sumatra", "\\\\equipo\\c\\Sumatra.exe"),
     ("bib_cada", None), ("no_existe", 1)])
 def test_valores_invalidos_se_rechazan_en_espanol(clave, valor):
@@ -311,3 +311,9 @@ def test_si_no_se_puede_guardar_config_el_principal_vuelve(ed, tmp_path, monkeyp
     monkeypatch.setattr(server, "write_atomic", falla)
     code, _ = ed("POST", "/api/ajustes", {"principal": "otro.tex"}, proyecto=pid)
     assert code == 500 and server.PRINCIPAL == "articulo.tex"
+
+
+def test_diagnostico_refs_es_un_si_no_con_etiqueta():
+    e = ajustes.ESQUEMA["diagnostico_refs"]
+    assert e["tipo"] == "si_no" and e["def"] is True and e["etq"] == "Diagnóstico de referencias mientras escribes"
+    assert ajustes.normalizar("diagnostico_refs", False) is False

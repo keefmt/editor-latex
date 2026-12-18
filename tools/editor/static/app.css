@@ -486,6 +486,10 @@ kbd { font: 600 var(--fs-1)/1 var(--font-mono); color: var(--texto); background:
 .cm-s-tesis .cm-header { color: var(--cm-tag); font-weight: 700; }
 .cm-s-tesis .cm-titulo-sec { font-weight: 700; }
 .cm-s-tesis .cm-meta { color: var(--cm-comment); }
+.cm-s-tesis .diag-ref { text-decoration-line: underline; text-decoration-style: wavy; text-decoration-thickness: 1.5px; text-underline-offset: 2px; cursor: help; }
+.cm-s-tesis .diag-ref-rojo { text-decoration-color: var(--error); }
+.cm-s-tesis .diag-ref-ambar { text-decoration-color: var(--aviso); }
+.est-refs { color: var(--error); }
 .cm-s-tesis .cm-error { color: var(--cm-error); text-decoration: underline wavy; }
 .cm-s-tesis .CodeMirror-matchingbracket { color: inherit; background: var(--acento-suave); }
 .cm-s-tesis .CodeMirror-nonmatchingbracket { color: var(--error); background: var(--error-bg); }

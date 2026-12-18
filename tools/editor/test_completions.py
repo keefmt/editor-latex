@@ -181,3 +181,14 @@ def test_bib_firma_sin_bib(tmp_path, monkeypatch):
     assert server.api_bib_firma() == {"firma": ""}
     (tmp_path / "capitulos").mkdir()                            # tesis sin bib/tesis.bib
     assert server.api_bib_firma() == {"firma": ""}
+
+
+def test_api_completions_dice_en_que_ficheros_se_define_cada_etiqueta(tmp_path, monkeypatch):
+    (tmp_path / "capitulos").mkdir()
+    (tmp_path / "build").mkdir()
+    (tmp_path / "capitulos" / "a.tex").write_text(r"\label{sec:dos}" "\n" r"\label{sec:solo_a}", encoding="utf-8")
+    (tmp_path / "capitulos" / "b.tex").write_text(r"\label{sec:dos}" "\n" r"% \label{sec:comentada}", encoding="utf-8")
+    (tmp_path / "build" / "x.tex").write_text(r"\label{sec:ignorada}", encoding="utf-8")
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    d = server.api_completions()["labels_donde"]
+    assert d == {"sec:dos": ["capitulos/a.tex", "capitulos/b.tex"], "sec:solo_a": ["capitulos/a.tex"]}
