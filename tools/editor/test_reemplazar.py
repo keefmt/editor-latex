@@ -257,6 +257,88 @@ def test_regex_que_tarda_demasiado_da_400(raiz, monkeypatch):
     assert leer(raiz, "capitulos/malo.tex") == antes
 
 
+# ------------------------------------------------------------ arreglos de la revision
+def test_no_pisa_un_fichero_que_cambio_mientras_se_calculaba(raiz, monkeypatch):
+    res = server.api_search(q("marea"))
+    original = server._calcular_reemplazos
+
+    def y_en_medio(*a, **k):
+        r = original(*a, **k)
+        (raiz / "apendices" / "A.tex").write_text("Otro texto: marea marea\n", encoding="utf-8", newline="\n")
+        return r
+    monkeypatch.setattr(server, "_calcular_reemplazos", y_en_medio)
+    r = server.api_reemplazar(pedido("marea", "ola", res))
+    assert [c["fichero"] for c in r["cambiados"]] == ["capitulos/01_intro.tex"]
+    assert [(s["fichero"], s["motivo"]) for s in r["saltados"]] == [("apendices/A.tex", "cambió desde la búsqueda")]
+    assert leer(raiz, "apendices/A.tex") == b"Otro texto: marea marea\n"
+    assert historial.copias(server.copias_proyecto(), "apendices/A.tex") == []   # ni copia ni bytes de antes
+    assert [x["fichero"] for x in server.leer_deshacer()["ficheros"]] == ["capitulos/01_intro.tex"]
+
+
+def test_deshacer_conserva_lo_que_fallo_por_un_error_pasajero(raiz, monkeypatch):
+    r = server.api_reemplazar(pedido("marea", "ola", server.api_search(q("marea"))))
+    escribir = server.write_atomic
+
+    def falla_en_a(path, data):
+        if path.name == "A.tex":
+            raise PermissionError("lo tiene abierto otro programa")
+        return escribir(path, data)
+    monkeypatch.setattr(server, "write_atomic", falla_en_a)
+    (raiz / "capitulos" / "01_intro.tex").write_text("editado a mano\n", encoding="utf-8", newline="\n")
+    u = server.api_reemplazar_deshacer({"deshacer_id": r["deshacer_id"]})
+    assert u["pendientes"] == 1 and u["restaurados"] == []
+    assert {s["fichero"]: s["motivo"] for s in u["saltados"]}["capitulos/01_intro.tex"] == "modificado después del reemplazo"
+    reg = server.leer_deshacer()   # solo queda el que se puede reintentar; el modificado a mano se descarta
+    assert reg["id"] == r["deshacer_id"] and [f["fichero"] for f in reg["ficheros"]] == ["apendices/A.tex"]
+    assert sorted(f.name for f in server.carpeta_deshacer().iterdir()) == sorted(["ultimo.json", reg["ficheros"][0]["antes"]])
+    monkeypatch.setattr(server, "write_atomic", escribir)
+    u = server.api_reemplazar_deshacer({"deshacer_id": r["deshacer_id"]})
+    assert u["pendientes"] == 0 and u["restaurados"] == [{"fichero": "apendices/A.tex"}]
+    assert leer(raiz, "apendices/A.tex") == b"Texto del apendice con marea.\n"
+    assert server.leer_deshacer() is None
+
+
+def test_un_fallo_inesperado_a_mitad_deja_lo_hecho_deshacible(raiz, monkeypatch):
+    original, llamadas = server.codificar, []
+
+    def revienta_en_la_segunda(texto, raw):
+        llamadas.append(1)
+        if len(llamadas) == 2:
+            raise RuntimeError("fallo inesperado")
+        return original(texto, raw)
+    monkeypatch.setattr(server, "codificar", revienta_en_la_segunda)
+    with pytest.raises(RuntimeError):
+        server.api_reemplazar(pedido("marea", "ola", server.api_search(q("marea"))))
+    reg = server.leer_deshacer()
+    assert [f["fichero"] for f in reg["ficheros"]] == ["apendices/A.tex"]   # orden del arbol: el primero es apendices
+    assert leer(raiz, "apendices/A.tex") == b"Texto del apendice con ola.\n"
+    assert leer(raiz, "capitulos/01_intro.tex") == INTRO.encode()
+    monkeypatch.setattr(server, "codificar", original)
+    assert server.api_reemplazar_deshacer({"deshacer_id": reg["id"]})["restaurados"] == [{"fichero": "apendices/A.tex"}]
+    assert leer(raiz, "apendices/A.tex") == b"Texto del apendice con marea.\n"
+
+
+def test_no_repite_en_saltados_lo_ya_saltado(raiz, monkeypatch):
+    res = server.api_search(q("marea"))
+    # una coincidencia inventada ya no coincide (se salta en el calculo); luego falla la copia del fichero
+    its = items(res)
+    its.append(dict(next(i for i in its if i["fichero"] == "capitulos/01_intro.tex" and i["linea"] == 3 and i["col"] == 6),
+                    col=8, len=3, texto_coincidencia="rea"))
+    monkeypatch.setattr(server.historial, "copiar", lambda *a, **k: (_ for _ in ()).throw(OSError("disco lleno")))
+    r = server.api_reemplazar({"q": "marea", "por": "ola", "items": its})
+    assert len(r["saltados"]) == len(its)   # cada coincidencia sale una sola vez
+    assert sum("cambió" in s["motivo"] for s in r["saltados"]) == 1
+
+
+def test_columnas_en_caracteres_unicode_no_utf16(raiz):
+    """col, desde y len de la busqueda cuentan caracteres Unicode: la interfaz convierte al cortar el texto."""
+    (raiz / "capitulos" / "emo.tex").write_text("\U0001F642 marea \U0001F642 marea\n", encoding="utf-8", newline="\n")
+    res = [x for x in server.api_search(q("marea")) if x["fichero"] == "capitulos/emo.tex"]
+    assert [x["col"] for x in res] == [3, 11]   # en UTF-16 serian 4 y 13
+    r = server.api_reemplazar(pedido("marea", "ola", res))
+    assert r["saltados"] == [] and leer(raiz, "capitulos/emo.tex").decode() == "\U0001F642 ola \U0001F642 ola\n"
+
+
 # ------------------------------------------------------------ por HTTP: token, origen y proyecto
 @pytest.fixture
 def web(tmp_path, monkeypatch):

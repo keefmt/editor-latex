@@ -85,7 +85,7 @@ Seguridad:
 - Con más de 500 coincidencias no se puede reemplazar: afina la búsqueda.
 - Una expresión regular que tarda demasiado se corta, como en la búsqueda.
 
-**Deshacer el reemplazo** aparece bajo el resumen y devuelve cada fichero a como estaba. Solo se deshace el último reemplazo, y un fichero que hayas modificado después se deja como está (se avisa). El botón se quita al hacer otro reemplazo, al deshacer o al cambiar de proyecto.
+**Deshacer el reemplazo** aparece bajo el resumen y devuelve cada fichero a como estaba. Solo se deshace el último reemplazo, y un fichero que hayas modificado después se deja como está (se avisa). Si un fichero no se puede restaurar por un fallo pasajero (por ejemplo, otro programa lo tiene abierto), el botón sigue ahí para reintentarlo con ese fichero; los que hayas modificado después se descartan y no se vuelven a ofrecer. El botón se quita al hacer otro reemplazo, al deshacer o al cambiar de proyecto.
 
 ### Vista previa de ecuaciones
 

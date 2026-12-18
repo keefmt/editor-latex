@@ -52,6 +52,29 @@ const ERRORES = [
 const RARO = 'Package raro Error: algo | raro. | l.9 \\raro';
 
 module.exports = [
+  ['Reemplazar: la vista previa vieja no se puede aplicar y las líneas con emojis funcionan', async (b, e) => {
+    await b.fichero(C1);
+    await b.clic('.ltabs button[data-ltab="buscar"]');
+    await b.clic('#buscar-q'); await b.escribir('marea'); await b.tecla('Enter');
+    await b.espera("document.querySelectorAll('#lista-buscar .nav-item').length===2", 'dos resultados');
+    await b.clic('#btn-reemplazo-abrir'); await b.clic('#buscar-por'); await b.escribir('ola');
+    await b.espera("document.querySelectorAll('#lista-buscar ins').length===2&&!document.getElementById('btn-reemplazar').disabled", 'la vista previa');
+    // con caracteres fuera del plano básico la coincidencia se recorta bien
+    assert.deepEqual(await b.ev("[...document.querySelectorAll('#lista-buscar del')].map((x) => x.textContent)"), ['marea', 'marea']);
+    assert.ok((await b.ev("document.querySelector('#lista-buscar .nav-item').textContent")).includes('\u{1F642} '));
+    // sigue escribiendo mientras la respuesta tarda: el botón espera y no se aplica un texto viejo
+    await b.retrasar(/GET .*api\/search/, 1200);
+    await b.escribir('X');
+    assert.equal(await b.ev("document.getElementById('btn-reemplazar').disabled"), true, 'sin vista previa vigente no se reemplaza');
+    await dormir(600);
+    assert.equal(await b.ev("document.getElementById('btn-reemplazar').disabled"), true, 'la respuesta vieja no lo reactiva');
+    await b.espera("[...document.querySelectorAll('#lista-buscar ins')].every((x)=>x.textContent==='olaX')&&!document.getElementById('btn-reemplazar').disabled", 'la vista previa nueva', 8000);
+    await b.normal();
+    await b.clic('#btn-reemplazar');
+    await b.espera("/^2 reemplazos/.test(document.getElementById('buscar-estado').textContent)", 'el resumen');
+    assert.ok(e.leer(C1).includes('\u{1F642} olaX \u{1F642} olaX'), e.leer(C1));
+    assert.ok(!e.leer(C1).includes('marea'));
+  }, { ficheros: { ...MINITESIS, [C1]: MINITESIS[C1] + '\u{1F642} marea \u{1F642} marea\n' } }],
   ['Reemplazar en el proyecto: vista previa, selección, documentos abiertos al día y deshacer', async (b, e) => {
     const O1 = e.leer(C1), O2 = e.leer(C2);
     await b.fichero(C2); await b.fichero(C1);   // C1 a la vista, C2 abierto en segundo plano

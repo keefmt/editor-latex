@@ -458,14 +458,17 @@
   // extra (opcional): {col, len} (col 1-based) para colocar el cursor y resaltar el texto hallado
   function saltarALinea(linea, extra) {
     const l = Math.max(0, Math.min(cm.lineCount() - 1, linea - 1));
-    const ch = extra && extra.col ? Math.max(0, Math.min(cm.getLine(l).length, extra.col - 1)) : 0;
+    const texto = cm.getLine(l);
+    // extra.puntos: col y len cuentan caracteres Unicode (como el servidor); CodeMirror cuenta unidades UTF-16
+    const aU16 = (n) => (extra && extra.puntos ? Array.from(texto).slice(0, n).join('').length : n);
+    const ch = extra && extra.col ? Math.max(0, Math.min(texto.length, aU16(extra.col - 1))) : 0;
     cm.setCursor({ line: l, ch });
     cm.scrollIntoView({ line: l, ch }, 120);
     const doc = cm.getDoc(), h = doc.getLineHandle(l);   // en 2 s puede haber otro fichero a la vista
     doc.addLineClass(h, 'background', 'cm-linea-resaltada');
     setTimeout(() => doc.removeLineClass(h, 'background', 'cm-linea-resaltada'), 2000);
     if (extra && extra.len) {
-      const marca = cm.markText({ line: l, ch }, { line: l, ch: Math.min(cm.getLine(l).length, ch + extra.len) },
+      const marca = cm.markText({ line: l, ch }, { line: l, ch: Math.min(texto.length, extra.puntos ? aU16(extra.col - 1 + extra.len) : ch + extra.len) },
         { className: 'cm-busqueda-resaltado' });
       setTimeout(() => marca.clear(), 2500);
     }
@@ -497,7 +500,7 @@
     if (!(await guardarSiSucio())) return;   // el servidor busca en el disco
     const r = await api('GET', '/api/definicion?tipo=' + d.tipo + '&clave=' + encodeURIComponent(d.clave), undefined, T_FICHERO);
     if (!r.ok) { mensaje(errTxt(r), true); return; }
-    await openFile(r.data.fichero, r.data.linea, { col: r.data.col });
+    await openFile(r.data.fichero, r.data.linea, { col: r.data.col, puntos: true });
   }
   cm.on('mousedown', (ed, e) => {
     if (e.button !== 0 || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
@@ -2842,15 +2845,19 @@
   // Las coincidencias elegidas se envían con el texto que se vio al buscar: el servidor comprueba que sigue ahí.
   const REEM = {
     res: [], consulta: null, desmarcadas: new Set(), limite: false, nota: '',
+    porUsado: null,      // el «por» con que se calculó la vista previa que se ve (null: sin él)
     ultimo: null,        // id del último reemplazo que se puede deshacer
     ocupado: false, pendiente: false, seq: 0, timer: null,
     filas: [], ficheros: new Map(),
   };
   const claveRes = (it) => it.fichero + ':' + it.linea + ':' + it.col;
-  const coincidenciaDe = (it) => it.texto.slice(it.col - 1 - it.desde, it.col - 1 - it.desde + it.len);
+  // col, desde y len son posiciones en caracteres Unicode (Python); las cadenas de JS cuentan unidades UTF-16
+  const coincidenciaDe = (it) => Array.from(it.texto).slice(it.col - 1 - it.desde, it.col - 1 - it.desde + it.len).join('');
+  const completa = (it) => Array.from(coincidenciaDe(it)).length === it.len;
+  const porActual = () => (hayPor() ? $('buscar-por').value : null);
   const reemplazoAbierto = () => !$('buscar-reemplazo').hidden;
   const hayPor = () => reemplazoAbierto() && $('buscar-por').value !== '';
-  const elegida = (it) => !REEM.desmarcadas.has(claveRes(it)) && coincidenciaDe(it).length === it.len;
+  const elegida = (it) => !REEM.desmarcadas.has(claveRes(it)) && completa(it);
   const plural = (n, uno, varios) => n + ' ' + (n === 1 ? uno : varios);
 
   async function buscarTesis(conservar, nota) {
@@ -2868,12 +2875,13 @@
     await guardarSiSucio();   // la búsqueda lee del disco
     est.textContent = 'Buscando…';
     const consulta = { q, re: $('buscar-re').checked, mayus: $('buscar-mayus').checked };
-    const por = hayPor() ? $('buscar-por').value : null;
+    const por = porActual();
     const url = '/api/search?q=' + encodeURIComponent(q) + '&re=' + (consulta.re ? 1 : 0) + '&mayus=' + (consulta.mayus ? 1 : 0)
       + (por === null ? '' : '&por=' + encodeURIComponent(por));
     const r = await api('GET', url);
     if (mia !== REEM.seq) return;   // ya hay otra búsqueda más reciente
-    REEM.pendiente = false;
+    REEM.porUsado = por;
+    REEM.pendiente = por !== porActual();   // si se ha seguido escribiendo, la vista previa ya no es la de ahora
     if (!r.ok) {
       cont.textContent = ''; REEM.res = []; est.textContent = errTxt(r);
       actualizarSeleccion();
@@ -2911,17 +2919,18 @@
         el('summary', null, reemplazando ? chkF : null, el('span', { text: fichero + ' (' + items.length + ')' })));
       for (const it of items) {
         const lead = it.texto.length - it.texto.replace(/^\s+/, '').length;
-        const txt = it.texto.slice(lead);
-        const a = it.col - 1 - it.desde - lead, b = a + it.len;
-        const dentro = a >= 0 && a < txt.length;
+        const txt = it.texto.slice(lead), pts = Array.from(txt);
+        const a = it.col - 1 - it.desde - lead, b = a + it.len;   // en caracteres Unicode, no en unidades UTF-16
+        const dentro = a >= 0 && a < pts.length;
+        const medio = dentro ? pts.slice(a, b).join('') : '';
         const marca = dentro && vista && typeof it.nuevo === 'string'
-          ? [el('del', { text: txt.slice(a, b) }), el('ins', { text: it.nuevo })]
-          : dentro ? [el('mark', { text: txt.slice(a, b) })] : [];
-        const cuerpo = dentro ? [(it.desde ? '…' : '') + txt.slice(0, a), ...marca, txt.slice(b) + (it.recortado ? '…' : '')] : [txt];
-        const fila = filaNav('', () => { openFile(it.fichero, it.linea, { col: it.col, len: it.len }); },
+          ? [el('del', { text: medio }), el('ins', { text: it.nuevo })]
+          : dentro ? [el('mark', { text: medio })] : [];
+        const cuerpo = dentro ? [(it.desde ? '…' : '') + pts.slice(0, a).join(''), ...marca, pts.slice(b).join('') + (it.recortado ? '…' : '')] : [txt];
+        const fila = filaNav('', () => { openFile(it.fichero, it.linea, { col: it.col, len: it.len, puntos: true }); },
           el('span', { class: 'nav-n', text: String(it.linea) }), el('span', null, ...cuerpo));
         if (!reemplazando) { det.append(fila); continue; }
-        const posible = coincidenciaDe(it).length === it.len;
+        const posible = completa(it);
         const chk = el('input', {
           type: 'checkbox', 'aria-label': 'Reemplazar en ' + it.fichero + ':' + it.linea, disabled: !posible,
           title: posible ? null : 'La coincidencia es demasiado larga para reemplazarla desde aquí',
@@ -2958,7 +2967,8 @@
     }
     const m = [...porFichero.values()].filter((c) => c.si).length;
     boton.textContent = n ? 'Reemplazar ' + n + ' en ' + plural(m, 'fichero', 'ficheros') : 'Reemplazar';
-    boton.disabled = !(n && hayPor() && !REEM.limite && !REEM.pendiente && !REEM.ocupado);
+    const vigente = REEM.porUsado !== null && REEM.porUsado === porActual();   // la vista previa es la del texto actual
+    boton.disabled = !(n && hayPor() && vigente && !REEM.limite && !REEM.pendiente && !REEM.ocupado);
     $('btn-reemplazo-deshacer').disabled = REEM.ocupado;
     $('buscar-deshacer').hidden = !REEM.ultimo;
   }
@@ -2977,6 +2987,7 @@
   $('btn-reemplazo-abrir').addEventListener('click', () => mostrarReemplazo($('buscar-reemplazo').hidden));
   $('buscar-por').addEventListener('input', () => {
     if (!$('buscar-q').value || !REEM.consulta) { actualizarSeleccion(); return; }
+    REEM.seq++;   // una búsqueda en curso con el texto anterior ya no vale
     REEM.pendiente = true; actualizarSeleccion();   // el botón espera a que la vista previa sea la del texto actual
     clearTimeout(REEM.timer);
     REEM.timer = setTimeout(() => buscarTesis(true), 300);
@@ -3022,10 +3033,14 @@
 
   async function reemplazarSeleccion() {
     const sel = REEM.res.filter(elegida);
-    if (!sel.length || REEM.limite || !hayPor() || REEM.pendiente || !REEM.consulta) return;
+    if (!sel.length || REEM.limite || !hayPor() || REEM.pendiente || !REEM.consulta || REEM.porUsado === null) return;
+    if (REEM.porUsado !== porActual()) {   // la vista previa es de otro texto: se repite la búsqueda y se vuelve a pulsar
+      REEM.pendiente = true; actualizarSeleccion(); buscarTesis(true);
+      return;
+    }
     const c = REEM.consulta;
     const cuerpo = {
-      q: c.q, re: c.re, mayus: c.mayus, por: $('buscar-por').value,
+      q: c.q, re: c.re, mayus: c.mayus, por: REEM.porUsado,
       items: sel.map((it) => ({ fichero: it.fichero, linea: it.linea, col: it.col, len: it.len, texto_coincidencia: coincidenciaDe(it) })),
     };
     const r = await operarEnProyecto(() => api('POST', '/api/reemplazar', cuerpo, 60000), (d) => d.cambiados.map((x) => x.fichero));
@@ -3044,9 +3059,9 @@
     if (!id) return;
     const r = await operarEnProyecto(() => api('POST', '/api/reemplazar_deshacer', { deshacer_id: id }, 60000), (d) => d.restaurados.map((x) => x.fichero));
     if (!r) { actualizarSeleccion(); return; }
-    REEM.ultimo = null;
     const d = r.data;
-    const nota = 'Reemplazo deshecho: ' + plural(d.restaurados.length, 'fichero restaurado', 'ficheros restaurados') + resumenSaltados(d.saltados);
+    if (!d.pendientes) REEM.ultimo = null;   // si queda algo por un fallo pasajero, se puede reintentar
+    const nota = (d.pendientes ? 'Reemplazo deshecho solo en parte (puedes reintentar): ' : 'Reemplazo deshecho: ') + plural(d.restaurados.length, 'fichero restaurado', 'ficheros restaurados') + resumenSaltados(d.saltados);
     mensaje(nota, !d.restaurados.length);
     await buscarTesis(false, nota);
     $('buscar-estado').title = d.saltados.map((s) => s.fichero + ' ' + s.motivo).join('\n');

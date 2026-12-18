@@ -896,48 +896,59 @@ def _reemplazar(patron, es_re, por, por_fichero):
     nuevos = _calcular_reemplazos(patron, es_re, por, tareas) if tareas else {}
     ident = format(time.time_ns(), "x")
     cambiados, registro = [], []
-    for rel, (raw, lineas, validos) in leidos.items():
-        n, izq = 0, {}   # izq: linea -> donde empieza lo ya cambiado; se va de derecha a izquierda
-        for kk, it in sorted(validos, key=lambda x: (x[1]["linea"], -x[1]["col"])):
-            nuevo, a = nuevos.get(kk), it["col"] - 1
-            if nuevo is None:
-                saltar(it, "cambió desde la búsqueda")
-            elif a + it["len"] > izq.get(it["linea"], 1 << 60):
-                saltar(it, "se solapa con otra coincidencia")
-            else:
-                i = it["linea"] - 1
-                lineas[i] = lineas[i][:a] + nuevo + lineas[i][a + it["len"]:]
-                izq[it["linea"]] = a
-                n += 1
-        if not n:
-            continue
-        data = codificar("\n".join(lineas), raw)
-        if data == raw:   # p. ej. reemplazar algo por lo mismo
-            cambiados.append({"fichero": rel, "n": n})
-            continue
-        nombre = f"{ident}_{len(registro)}.bin"
-        try:
-            # antes de tocar el fichero: copia en el historial y los bytes de antes para deshacer
-            historial.copiar(copias_proyecto(), rel, raw, True,
-                             cada=ajuste("historial_cada"), recientes=ajuste("historial_copias"))
-            carpeta_deshacer().mkdir(parents=True, exist_ok=True)
-            write_atomic(carpeta_deshacer() / nombre, raw)
-            write_atomic(safe_rel(rel), data)
-        except (OSError, ValueError) as e:
-            for _, it in validos:
-                saltar(it, f"no se pudo guardar: {e}")
-            continue
-        registro.append({"fichero": rel, "antes": nombre, "despues": sha(data)})
-        cambiados.append({"fichero": rel, "n": n})
     try:
-        if registro:
-            guardar_deshacer(ident, registro)
-        else:
-            ident = None
-            previo = leer_deshacer()
-            limpiar_deshacer({"ultimo.json", *(f.get("antes") for f in (previo or {}).get("ficheros", []))})
-    except OSError:
-        ident = None   # reemplazado, pero sin poder deshacerlo desde aqui: quedan las copias del historial
+        for rel, (raw, lineas, validos) in leidos.items():
+            n, izq, aplicados = 0, {}, []   # izq: linea -> donde empieza lo ya cambiado; se va de derecha a izquierda
+            for kk, it in sorted(validos, key=lambda x: (x[1]["linea"], -x[1]["col"])):
+                nuevo, a = nuevos.get(kk), it["col"] - 1
+                if nuevo is None:
+                    saltar(it, "cambió desde la búsqueda")
+                elif a + it["len"] > izq.get(it["linea"], 1 << 60):
+                    saltar(it, "se solapa con otra coincidencia")
+                else:
+                    i = it["linea"] - 1
+                    lineas[i] = lineas[i][:a] + nuevo + lineas[i][a + it["len"]:]
+                    izq[it["linea"]] = a
+                    aplicados.append(it)
+                    n += 1
+            if not n:
+                continue
+            data = codificar("\n".join(lineas), raw)
+            if data == raw:   # p. ej. reemplazar algo por lo mismo
+                cambiados.append({"fichero": rel, "n": n})
+                continue
+            try:
+                actual = safe_rel(rel).read_bytes()
+            except OSError:
+                actual = None
+            if actual != raw:   # alguien lo ha tocado mientras se calculaba: no se pisa
+                for it in aplicados:
+                    saltar(it, "cambió desde la búsqueda")
+                continue
+            nombre = f"{ident}_{len(registro)}.bin"
+            try:
+                # antes de tocar el fichero: copia en el historial y los bytes de antes para deshacer
+                historial.copiar(copias_proyecto(), rel, raw, True,
+                                 cada=ajuste("historial_cada"), recientes=ajuste("historial_copias"))
+                carpeta_deshacer().mkdir(parents=True, exist_ok=True)
+                write_atomic(carpeta_deshacer() / nombre, raw)
+                write_atomic(safe_rel(rel), data)
+            except (OSError, ValueError) as e:
+                for it in aplicados:
+                    saltar(it, f"no se pudo guardar: {e}")
+                continue
+            registro.append({"fichero": rel, "antes": nombre, "despues": sha(data)})
+            cambiados.append({"fichero": rel, "n": n})
+    finally:   # aunque algo falle a mitad, lo ya reemplazado se puede deshacer
+        try:
+            if registro:
+                guardar_deshacer(ident, registro)
+            else:
+                ident = None
+                previo = leer_deshacer()
+                limpiar_deshacer({"ultimo.json", *(f.get("antes") for f in (previo or {}).get("ficheros", []))})
+        except OSError:
+            ident = None   # reemplazado, pero sin poder deshacerlo desde aqui: quedan las copias del historial
     return {"ok": True, "cambiados": cambiados, "saltados": saltados, "deshacer_id": ident}
 
 
@@ -953,7 +964,7 @@ def _deshacer(ident):
     reg = leer_deshacer()
     if not reg or reg["id"] != ident:
         raise ApiError(404, "Ya no se puede deshacer ese reemplazo.")
-    restaurados, saltados = [], []
+    restaurados, saltados, pendientes = [], [], []
     for f in reg["ficheros"]:
         try:
             rel, antes = f["fichero"], f["antes"]
@@ -966,8 +977,12 @@ def _deshacer(ident):
             continue   # registro estropeado: no se toca nada fuera de lo previsto
         try:
             actual = full.read_bytes()
-        except OSError:
+        except FileNotFoundError:
             saltados.append({"fichero": rel, "motivo": "ya no existe"})
+            continue
+        except OSError as e:   # puede ser pasajero (otro programa lo tiene abierto): se podra reintentar
+            saltados.append({"fichero": rel, "motivo": f"no se pudo restaurar: {e}"})
+            pendientes.append(f)
             continue
         if sha(actual) != f.get("despues"):
             saltados.append({"fichero": rel, "motivo": "modificado después del reemplazo"})
@@ -979,10 +994,14 @@ def _deshacer(ident):
             write_atomic(full, previo)
         except (OSError, ValueError) as e:
             saltados.append({"fichero": rel, "motivo": f"no se pudo restaurar: {e}"})
+            pendientes.append(f)
             continue
         restaurados.append({"fichero": rel})
-    limpiar_deshacer()
-    return {"ok": True, "restaurados": restaurados, "saltados": saltados}
+    if pendientes:   # solo se conserva lo que no se pudo restaurar por un fallo de lectura o escritura
+        guardar_deshacer(reg["id"], pendientes)
+    else:
+        limpiar_deshacer()
+    return {"ok": True, "restaurados": restaurados, "saltados": saltados, "pendientes": len(pendientes)}
 
 
 RE_TODO_CMD = re.compile(r"\\(?:todo|TODO)\b")
