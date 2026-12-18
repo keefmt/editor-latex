@@ -25,6 +25,7 @@
   const RE_BIBITEM = /\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}/dg;
   const RE_DIRECCION = /\\(?:url|nolinkurl|path|href)\s*\{[^{}]*\}/y;
 
+  const igual = (a, b) => a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase();   // Windows no distingue mayúsculas
   const MAX_LINEAS = 20000;   // más allá no se analiza (un capítulo normal tiene unas miles); ver docs/USO.md
 
   // Como strip_comment() de check_refs.py, pero el comentario se tapa con espacios en vez de cortarse: así los índices
@@ -101,12 +102,13 @@
 
     const donde = datos.labels_donde || null;
     const enOtros = (lab) => {   // ficheros, distintos del abierto, que definen la etiqueta
-      if (donde) return (donde[lab] || []).filter((f) => f !== rutaActual);
+      if (donde) return (donde[lab] || []).filter((f) => !igual(f, rutaActual || ''));
       return (datos.labels || []).includes(lab) && !propias.has(lab) ? ['otro fichero'] : [];
     };
     const citas = new Set(datos.cites || []);
     const siglas = new Set((datos.siglas || []).map((s) => s.clave));
-    const hayBib = citas.size > 0;
+    const hayBib = citas.size > 0 || bibitems.size > 0 || (datos.bibitems || []).length > 0;
+    const bibitemsProyecto = new Set(datos.bibitems || []);
     const hayGlosario = siglas.size > 0 || siglasPropias.size > 0;
     const labelsOtros = datos.labels && !donde ? new Set(datos.labels) : null;
 
@@ -116,7 +118,7 @@
     if (hayBib) {
       recorrer(RE_CITE, texto, (m) => {
         for (const k of claves(texto, m.indices[1])) {
-          if (k.clave !== '*' && !citas.has(k.clave) && !bibitems.has(k.clave)) {
+          if (k.clave !== '*' && !citas.has(k.clave) && !bibitems.has(k.clave) && !bibitemsProyecto.has(k.clave)) {
             nota(k, 'cita', 'La cita «' + k.clave + '» no está en el .bib');
           }
         }

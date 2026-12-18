@@ -396,7 +396,7 @@ def api_tree():
     return {"files": files, "raiz": ident(ROOT), "nombre": ROOT.name, "tesis": es_tesis(), "principal": PRINCIPAL}
 
 
-RE_LABEL = re.compile(r"\\label\{([^}]+)\}")
+RE_LABEL = re.compile(r"\\label\s*\{([^}]+)\}")
 
 
 def _grupo(t, i):
@@ -497,6 +497,7 @@ def _leer(rel):
         return ""
 
 
+RE_BIBITEM = re.compile(r"\\bibitem(?:\s*\[[^\]]*\])?\s*\{([^}]*)\}")
 RE_ENTRADA = re.compile(r"^\s*@(\w+)\s*[{(]\s*([^,\s]+)\s*,", re.M)
 RE_CAMPO = re.compile(r",\s*(author|editor|title|year|date)\s*=\s*", re.I)
 RE_VALOR = re.compile(r'"((?:[^"{}]|\{[^{}]*\})*)"|([^,\s}]*)')
@@ -532,7 +533,7 @@ def describir_citas(texto):
 
 
 RE_ETIQUETA = re.compile(
-    r"\\(?:begin\{(?P<abre>[^}]+)\}|(?P<cierra>end)\{[^}]+\}|label\{(?P<clave>[^}]+)\}|(?P<pie>caption)\*?(?![A-Za-z])"
+    r"\\(?:begin\{(?P<abre>[^}]+)\}|(?P<cierra>end)\{[^}]+\}|label\s*\{(?P<clave>[^}]*)\}|(?P<pie>caption)\*?(?![A-Za-z])"
     r"|(?:part|chapter|(?:sub){0,2}section|(?:sub)?paragraph)\*?(?![A-Za-z]))")
 
 
@@ -554,10 +555,13 @@ def describir_etiquetas(texto):
         elif m["cierra"]:
             if pila:
                 pila.pop()
-        elif m["clave"]:
-            res[m["clave"]] = pila[-1][0] if pila else titulo
+        elif m["clave"] is not None:
+            clave = m["clave"].strip()   # como check_refs.py: sin espacios y sin las claves de macros (#)
+            if not clave or "#" in clave:
+                continue
+            res[clave] = pila[-1][0] if pila else titulo
             if pila and not pila[-1][0]:
-                pila[-1][1].append(m["clave"])
+                pila[-1][1].append(clave)
         else:
             v = _llano(_grupo(t, _opcional(t, m.end())[1])[0] or "")
             if not pila:
@@ -646,6 +650,7 @@ def api_completions():
         for tipo, clave in RE_ENTRADA.findall(texto):
             if tipo.lower() not in ("comment", "string", "preamble"):
                 cites.append(clave)
+    bibitems = set()   # \\bibitem de cualquier .tex: bibliografia escrita a mano
     labels, donde = {}, {}   # donde: etiqueta -> ficheros (ruta relativa, con /) que la definen
     excl = {"build", "tools", ".git"}
     for f in ROOT.rglob("*.tex"):
@@ -653,14 +658,16 @@ def api_completions():
         if rel[0] in excl:
             continue
         try:
-            for k, v in describir_etiquetas(decode(f.read_bytes())).items():
+            texto = decode(f.read_bytes())
+            for k, v in describir_etiquetas(texto).items():
                 labels[k] = v or labels.get(k, "")
                 donde.setdefault(k, []).append("/".join(rel))
+            bibitems.update(k for k in (m.strip() for m in RE_BIBITEM.findall(strip_comments(texto))) if k and "#" not in k)
         except OSError:
             pass
     todo = "" if tesis else "\n".join(_leer(rel) for rel, _ in fuentes(".tex"))
     return {"bib_firma": firma, "cites": sorted(set(cites)), "citas_info": {c: info.get(c, "") for c in cites}, "labels": sorted(labels),
-            "labels_info": labels, "labels_donde": {k: sorted(v) for k, v in donde.items()}, "ficheros": ficheros_referenciables(),
+            "labels_info": labels, "labels_donde": {k: sorted(v) for k, v in donde.items()}, "bibitems": sorted(bibitems), "ficheros": ficheros_referenciables(),
             "macros": extraer_macros(_leer("config/macros.tex") if tesis else todo),
             "siglas": extraer_siglas(_leer("glosario/siglas.tex") if tesis else todo)}
 

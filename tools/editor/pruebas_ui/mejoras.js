@@ -919,4 +919,19 @@ module.exports = [
     await b.fichero('bib/tesis.bib');
     await b.espera("!document.querySelector('.CodeMirror .diag-ref')&&document.getElementById('estado-refs').textContent===''", 'sin marcas en el .bib');
   }],
+  ['Diagnóstico de referencias: al renombrar un fichero con labels no aparecen duplicados falsos, y los .tex largos lo avisan', async (b) => {
+    await b.fichero(C2);
+    await b.espera('!!window.__editor.state.completions.labels_donde', 'las listas del servidor');
+    await b.ev(`document.querySelector('.item-fichero[data-path="${C2}"]').focus();1`); await b.tecla('F2');
+    await titulo(b, 'Cambiar el nombre de ' + C2);
+    await b.ev("(()=>{const e=document.getElementById('r-nombre');e.value='02_regadio';e.dispatchEvent(new Event('input',{bubbles:true}));return 1})()");
+    await b.boton('Cambiar nombre');
+    await b.espera("window.__editor.state.path==='capitulos/02_regadio.tex'&&document.getElementById('modal-fondo').hidden", 'el nombre nuevo');
+    await dormir(1500);   // pasa la espera del diagnóstico y llega la lista nueva del servidor
+    assert.equal(await b.ev("document.querySelectorAll('.CodeMirror .diag-ref').length"), 0, 'sin ámbar falso tras renombrar');
+    assert.deepEqual(await b.ev("window.__editor.state.completions.labels_donde['ch:riego']"), ['capitulos/02_regadio.tex']);
+    // un fichero de más de 20000 líneas no se analiza, y la barra de estado lo dice
+    await b.ev("(()=>{const c=window.__editor.cm;c.replaceRange('\\n'.repeat(20001)+'\\\\ref{nada}',{line:c.lastLine(),ch:1e6});return 1})()");
+    await b.espera("document.getElementById('estado-refs').textContent==='Diagnóstico de referencias desactivado: fichero muy largo'&&!document.querySelector('.CodeMirror .diag-ref')", 'el aviso de fichero largo');
+  }],
 ];

@@ -1013,6 +1013,11 @@
       DIAG.n = n;
       $('estado-refs').textContent = n > 0 ? n + (n === 1 ? ' referencia con problema' : ' referencias con problemas') : '';
     };
+    if (AJ.diagnostico_refs && state.path && /\.tex$/i.test(state.path) && cm.lineCount() > window.TesisDiagRefs.MAX_LINEAS) {
+      limpiarDiag(); DIAG.n = -1;
+      $('estado-refs').textContent = 'Diagnóstico de referencias desactivado: fichero muy largo';
+      return;
+    }
     if (!AJ.diagnostico_refs || !state.path || !/\.tex$/i.test(state.path) || state.noUtf8 || !$('inicio').hidden) { limpiarDiag(); total(0); return; }
     const hallazgos = window.TesisDiagRefs.analizar(cm.getValue(), state.completions, state.path);
     cm.operation(() => {
@@ -1794,6 +1799,10 @@
       $('nombre-fichero').textContent = $('estado-fichero').textContent = hecho.path;
       actualizarBotonSolo();
     }
+    // El diagnóstico de referencias ya no debe ver el fichero viejo como «otro fichero» con los mismos labels
+    const ld = state.completions.labels_donde;
+    if (ld) for (const k of Object.keys(ld)) ld[k] = ld[k].map((f) => (normPath(f) === normPath(path) ? hecho.path : f));
+    programarDiag(0);
     // Los problemas ya calculados pasan a apuntar al nombre nuevo (PROB.i no cambia)
     let cambio = false;
     const apuntar = (o) => {

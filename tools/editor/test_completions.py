@@ -192,3 +192,15 @@ def test_api_completions_dice_en_que_ficheros_se_define_cada_etiqueta(tmp_path, 
     monkeypatch.setattr(server, "ROOT", tmp_path)
     d = server.api_completions()["labels_donde"]
     assert d == {"sec:dos": ["capitulos/a.tex", "capitulos/b.tex"], "sec:solo_a": ["capitulos/a.tex"]}
+
+
+def test_las_claves_de_label_se_normalizan_como_en_check_refs():
+    t = "\\label {x} \\label{ y } \\label{#1} \\label{ } % \\label{comentada}"
+    assert sorted(server.describir_etiquetas(t)) == ["x", "y"]
+
+
+def test_api_completions_devuelve_los_bibitem_del_proyecto(tmp_path, monkeypatch):
+    (tmp_path / "bib.tex").write_text("\\begin{thebibliography}{9}\n\\bibitem{kn} A.\n\\bibitem [Ab]{ab} B.\n"
+                                    "% \\bibitem{comentado}\n\\bibitem{#1} C.\n\\end{thebibliography}", encoding="utf-8")
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    assert server.api_completions()["bibitems"] == ["ab", "kn"]
