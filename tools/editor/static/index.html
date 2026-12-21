@@ -97,6 +97,10 @@
     </div>
     <div id="arbol" class="lpanel" role="tabpanel" aria-label="Ficheros"></div>
     <div id="panel-esquema" class="lpanel" role="tabpanel" aria-label="Esquema" hidden>
+      <div id="esq-modo" class="lpanel-barra esq-modo" role="group" aria-label="Alcance del esquema">
+        <button id="esq-modo-fichero" type="button" aria-pressed="true" title="Esquema del fichero abierto">Este fichero</button>
+        <button id="esq-modo-proyecto" type="button" aria-pressed="false" title="Esquema de todo el proyecto, con los \input en su sitio">Todo el proyecto</button>
+      </div>
       <div id="lista-esquema" class="lista-nav"></div>
       <p id="esquema-vacio" class="vacio-nav">Abre un fichero para ver su esquema.</p>
     </div>

@@ -811,6 +811,7 @@
     refrescarCompletions();
     cargarArbol();
     programarTodos();
+    programarEsquemaProyecto();
     programarRecursos();
     refrescarMeta();
     return true;
@@ -913,6 +914,10 @@
     if (!r.ok) { cont.textContent = 'Error: ' + errTxt(r); return; }
     state.ficheros = r.data.files || [];
     if (state.raiz && state.raiz !== (r.data.raiz || '')) { state.todos = null; filtroAutor = ''; }   // otro proyecto: ni lista ni filtro del anterior
+    if (state.raiz !== (r.data.raiz || '') || state.principal !== (r.data.principal || '')) {   // otro proyecto u otro documento principal
+      esqProy.datos = null; esqProy.error = ''; programarEsquemaProyecto(0);
+      if (state.esquema.modo === 'proyecto') pintarEsquema(true);
+    }
     state.raiz = r.data.raiz || '';
     state.tesis = !!r.data.tesis; state.nombre = r.data.nombre || ''; state.principal = r.data.principal || '';
     $('nombre-proyecto').textContent = state.nombre;
@@ -1874,7 +1879,7 @@
   async function trasEstructura(cambiados) {
     if (state.path && cambiados.includes(state.path)) await recargarDelDisco();
     await cargarArbol();
-    refrescarCompletions(); programarTodos(); refrescarMeta();
+    refrescarCompletions(); programarTodos(); programarEsquemaProyecto(); refrescarMeta();
   }
   async function dialogoNuevo() {
     if (!(await guardarSiSucio())) return;
@@ -2703,7 +2708,7 @@
       $(idPanel).hidden = !act;
     }
     if (!noGuardar) lsSet('editor_ltab', nombre);
-    if (nombre === 'esquema') { pintarEsquema(); resaltarEsquemaActivo(true); }
+    if (nombre === 'esquema') { esquemaProyectoAlMostrar(); pintarEsquema(); resaltarEsquemaActivo(true); }
     if (nombre === 'todos' && state.todos === null) cargarTodos();
     if (nombre === 'recursos' && state.recursos === null) cargarRecursos();
   }
@@ -2729,7 +2734,11 @@
   const RE_FLOT_FIN = /\\end\{(figure|table)\*?\}/;
   const RE_CAPTION = /\\caption\*?\s*(?:\[[^\]]*\])?\s*\{/;
   const RE_LABEL = /\\label\{([^}]*)\}/;
-  state.esquema = { items: [], nodos: [], activo: -1 };
+  // modo: 'fichero' (el abierto, se calcula aquí) o 'proyecto' (GET /api/esquema_proyecto, con los \input expandidos)
+  const CLAVE_ESQ_MODO = 'editor_esquema_modo';
+  state.esquema = { items: [], nodos: [], activo: -1, modo: lsGet(CLAVE_ESQ_MODO) === 'proyecto' ? 'proyecto' : 'fichero' };
+  // El del proyecto: se pide al mostrar la pestaña, al guardar y al cambiar de proyecto, no al teclear
+  const esqProy = { datos: null, error: '', obsoleto: true, cargando: false, n: 0, timer: null };
 
   // Contenido de la llave abierta justo antes de `desde` (equilibrado; si no cierra, hasta fin de línea)
   function hastaCierre(t, desde) {
@@ -2784,6 +2793,7 @@
   function programarEsquema(ms) {
     clearTimeout(esqTimer);
     esqTimer = setTimeout(() => {
+      if (state.esquema.modo === 'proyecto') { resaltarEsquemaActivo(true); return; }   // solo cambia el fichero bajo el cursor
       state.esquema.items = state.path ? extraerEsquema(cm.getValue()) : [];
       pintarEsquema(true);
       resaltarEsquemaActivo(true);
@@ -2791,6 +2801,7 @@
   }
   function pintarEsquema(nuevo) {
     const cont = $('lista-esquema');
+    if (state.esquema.modo === 'proyecto') return pintarEsquemaProyecto(cont, nuevo);
     // texto del estado vacío: sin fichero abierto no hay esquema; con fichero y sin títulos, otro mensaje
     $('esquema-vacio').textContent = state.path ? 'Sin secciones en este fichero.' : 'Abre un fichero para ver su esquema.';
     if (nuevo) cont.dataset.pintado = '';
@@ -2817,12 +2828,110 @@
     if (!E.nodos.length && !E.items.length) return;
     const linea = cm.getCursor().line + 1;
     let idx = -1;
-    E.items.forEach((it, i) => { if (it.tipo !== 'figura' && it.tipo !== 'tabla' && it.linea <= linea) idx = i; });
+    if (E.modo === 'proyecto') idx = tituloDelCursorEnProyecto(linea);
+    else E.items.forEach((it, i) => { if (it.tipo !== 'figura' && it.tipo !== 'tabla' && it.linea <= linea) idx = i; });
     if (!forzar && idx === E.activo) return;
     E.activo = idx;
     E.nodos.forEach((n, i) => n.classList.toggle('activa', i === idx));
     if (idx >= 0 && !$('panel-esquema').hidden && E.nodos[idx]) E.nodos[idx].scrollIntoView({ block: 'nearest' });
   }
+
+  // --- Esquema de todo el proyecto: lo calcula el servidor (esquema.py), en orden de documento
+  const TEXTO_AVISO_ESQ = { falta: 'falta', ciclo: 'ciclo', limite: 'límite' };
+  const AYUDA_AVISO_ESQ = {
+    falta: 'El fichero incluido no existe: ', ciclo: 'Inclusión circular, no se vuelve a expandir: ',
+    limite: 'Demasiados \\input anidados, no se expande: ',
+  };
+  const esAvisoEsq = (it) => !!TEXTO_AVISO_ESQ[it.tipo];
+  function pintarEsquemaProyecto(cont, nuevo) {
+    const E = state.esquema, vacio = $('esquema-vacio'), d = esqProy.datos;
+    const items = d && d.existe ? d.items : [];
+    vacio.textContent = esqProy.error ? 'No se pudo cargar el esquema del proyecto: ' + esqProy.error
+      : !d ? 'Cargando el esquema del proyecto…'
+        : !d.existe ? (d.error || 'No se encuentra el documento principal.')
+          : 'Sin secciones en el proyecto.';
+    if (nuevo) cont.dataset.pintado = '';
+    if ($('panel-esquema').hidden && nuevo) return;   // se pintará al mostrar la pestaña
+    if (cont.dataset.pintado === '1') return;
+    cont.textContent = '';
+    E.items = items;
+    // El título más alto del proyecto queda sin sangría (un artículo empieza en \section, un libro en \chapter)
+    const min = Math.min(5, ...items.filter((x) => !esAvisoEsq(x) && x.tipo !== 'figure' && x.tipo !== 'table').map((x) => x.nivel));
+    const base = Number.isFinite(min) ? min : 0;
+    let anterior = null;
+    E.nodos = items.map((it) => {
+      if (it.fichero !== anterior) {
+        anterior = it.fichero;
+        cont.append(el('div', { class: 'esq-fichero', title: it.fichero, text: it.fichero }));
+      }
+      const flot = it.tipo === 'figure' ? 'Fig.' : it.tipo === 'table' ? 'Tab.' : null;
+      const aviso = esAvisoEsq(it);
+      const fila = filaNav(
+        aviso ? 'es-aviso' : flot ? 'es-flotante' : 'es-' + it.tipo,
+        () => { openFile(it.fichero, it.linea); },
+        el('span', { class: 'nav-n', text: String(it.linea) }),
+        flot ? el('span', { class: 'nav-tipo', text: flot }) : null,
+        aviso ? el('span', { class: 'nav-etq', text: TEXTO_AVISO_ESQ[it.tipo] }) : null,
+        el('span', { text: it.texto }));
+      fila.dataset.fichero = it.fichero; fila.dataset.linea = String(it.linea);
+      fila.style.paddingLeft = 'calc(var(--s2) + ' + Math.max(0, it.nivel - base) + ' * var(--s3))';
+      fila.title = (aviso ? AYUDA_AVISO_ESQ[it.tipo] : '') + it.fichero + ', línea ' + it.linea + (aviso ? '' : ': ' + it.texto);
+      cont.append(fila);
+      return fila;
+    });
+    if (d && d.truncado) cont.append(el('p', { class: 'esq-nota', text: 'El esquema es demasiado largo y se ha cortado.' }));
+    cont.dataset.pintado = '1';
+  }
+  // Índice del último título del fichero abierto que empieza en o antes de la línea del cursor (-1 si el fichero no sale)
+  function tituloDelCursorEnProyecto(linea) {
+    let idx = -1;
+    state.esquema.items.forEach((it, i) => {
+      if (it.fichero !== state.path || esAvisoEsq(it) || it.tipo === 'figure' || it.tipo === 'table' || it.linea > linea) return;
+      if (idx < 0 || it.linea > state.esquema.items[idx].linea) idx = i;   // si el fichero sale dos veces, gana la primera
+    });
+    return idx;
+  }
+  async function cargarEsquemaProyecto() {
+    if (esqProy.cargando) { esqProy.obsoleto = true; return; }   // al terminar se vuelve a pedir
+    esqProy.cargando = true; esqProy.obsoleto = false;
+    const n = ++esqProy.n, raiz = state.raiz;
+    try {
+      const r = await api('GET', '/api/esquema_proyecto');
+      if (raiz !== state.raiz || n !== esqProy.n) return;   // otro proyecto entretanto
+      if (r.ok) { esqProy.datos = r.data; esqProy.error = ''; } else { esqProy.error = errTxt(r); esqProy.datos = null; }
+      if (state.esquema.modo === 'proyecto') { pintarEsquema(true); resaltarEsquemaActivo(true); }
+    } finally {
+      esqProy.cargando = false;
+      if (esqProy.obsoleto && state.esquema.modo === 'proyecto' && !$('panel-esquema').hidden) programarEsquemaProyecto(0);
+    }
+  }
+  // Algo pudo cambiar el proyecto: se marca y, si se está viendo, se vuelve a pedir
+  function programarEsquemaProyecto(ms) {
+    esqProy.obsoleto = true;
+    clearTimeout(esqProy.timer);
+    if (state.esquema.modo !== 'proyecto' || $('panel-esquema').hidden) return;
+    esqProy.timer = setTimeout(cargarEsquemaProyecto, ms == null ? 400 : ms);
+  }
+  function esquemaProyectoAlMostrar() {
+    if (state.esquema.modo === 'proyecto') cargarEsquemaProyecto();   // siempre: el disco pudo cambiar por fuera
+  }
+  function ponerModoEsquema(modo, guardar) {
+    state.esquema.modo = modo;
+    if (guardar) lsSet(CLAVE_ESQ_MODO, modo);
+    for (const [m, id] of [['fichero', 'esq-modo-fichero'], ['proyecto', 'esq-modo-proyecto']]) $(id).setAttribute('aria-pressed', m === modo ? 'true' : 'false');
+    state.esquema.items = []; state.esquema.nodos = []; state.esquema.activo = -1;
+    if (modo === 'proyecto') {
+      esquemaProyectoAlMostrar();
+      pintarEsquema(true);
+    } else {
+      state.esquema.items = state.path ? extraerEsquema(cm.getValue()) : [];
+      pintarEsquema(true);
+    }
+    resaltarEsquemaActivo(true);
+  }
+  $('esq-modo-fichero').addEventListener('click', () => ponerModoEsquema('fichero', true));
+  $('esq-modo-proyecto').addEventListener('click', () => ponerModoEsquema('proyecto', true));
+  ponerModoEsquema(state.esquema.modo, false);
 
   // --- TODOs de toda la tesis
   state.todos = null;
@@ -3252,7 +3361,7 @@
       fallo(null);
     }
     invalidarEntrega();
-    refrescarCompletions(); cargarArbol(); programarTodos(); programarRecursos(); refrescarMeta();
+    refrescarCompletions(); cargarArbol(); programarTodos(); programarEsquemaProyecto(); programarRecursos(); refrescarMeta();
   }
 
   // Guarda lo abierto, hace la operación (que devuelve {ok, status, data}) y deja todo al día. -> la respuesta o null

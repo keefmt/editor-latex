@@ -1117,4 +1117,66 @@ module.exports = [
     await b.espera("/^Reemplazo deshecho/.test(document.getElementById('buscar-estado').textContent)", 'deshacer el reemplazo');
   }, { ficheros: { ...MINITESIS, [C1]: MINITESIS[C1] + 'Ver \\cite[{\\em ver}]{garcia2020} y \\mifig{garcia2020}.\n\\newacronym[longplural={x}]{ph2}{pH}{p}\n',
     'bib/tesis.bib': MINITESIS['bib/tesis.bib'] + '\n@book{perez2021,\n  author = {Pérez, Luis},\n  title = {Otro},\n  year = {2021},\n}\n' } }],
+  ['Esquema de todo el proyecto: los \\input en su sitio, un separador por fichero, avisos y abrir el fichero con clic o Enter', async (b, e) => {
+    await b.fichero('main.tex');
+    await b.clic('.ltabs button[data-ltab="esquema"]');
+    const filas = () => b.ev("[...document.querySelectorAll('#lista-esquema > *')].map((n) => n.classList.contains('esq-fichero') ? '# ' + n.textContent : n.lastElementChild.textContent + (n.querySelector('.nav-etq') ? ' [' + n.querySelector('.nav-etq').textContent + ']' : ''))");
+    // por defecto, el del fichero abierto, como siempre
+    assert.equal(await b.ev("document.getElementById('esq-modo-fichero').getAttribute('aria-pressed')"), 'true');
+    await b.espera("document.querySelectorAll('#lista-esquema .nav-item').length===2", 'el esquema del fichero');
+    assert.deepEqual(await filas(), ['Inicio', 'Cierre']);
+    await b.clic('#esq-modo-proyecto');
+    await b.espera("document.querySelectorAll('#lista-esquema .esq-fichero').length===3", 'el esquema del proyecto');
+    assert.equal(await b.ev("document.getElementById('esq-modo-proyecto').getAttribute('aria-pressed')"), 'true');
+    assert.equal(await b.ev("document.getElementById('esq-modo-fichero').getAttribute('aria-pressed')"), 'false');
+    assert.deepEqual(await filas(), ['# main.tex', 'Inicio', '# partes/uno.tex', 'Uno', 'Detalle', 'Una figura', '# main.tex', 'Cierre', 'no_existe [falta]']);
+    // el nivel es el del título: el capítulo y la sección no llevan la misma sangría
+    const sangria = (t) => b.ev(`parseFloat(getComputedStyle([...document.querySelectorAll('#lista-esquema .nav-item')].find((n) => n.lastElementChild.textContent === ${JSON.stringify(t)})).paddingLeft)`);
+    assert.ok(await sangria('Detalle') > await sangria('Uno'));
+    // clic en una fila de otro fichero: lo abre en esa línea y la sección queda marcada
+    await b.clic('#lista-esquema .nav-item[data-fichero="partes/uno.tex"][data-linea="2"]');
+    await b.espera("window.__editor.state.path==='partes/uno.tex'&&window.__editor.cm.getCursor().line===1", 'abrir partes/uno.tex en la línea 2');
+    await b.espera("document.querySelector('#lista-esquema .nav-item.activa')&&document.querySelector('#lista-esquema .nav-item.activa').lastElementChild.textContent==='Detalle'", 'la sección del cursor');
+    // Enter sobre una fila del principal: vuelve a main.tex, en su línea
+    await b.ev("document.querySelector('#lista-esquema .nav-item[data-fichero=\"main.tex\"][data-linea=\"5\"]').focus();1");
+    await b.tecla('Enter');
+    await b.espera("window.__editor.state.path==='main.tex'&&window.__editor.cm.getCursor().line===4", 'abrir main.tex en la línea 5');
+    // una fila de «falta» lleva a la línea del \\input
+    await b.clic('#lista-esquema .nav-item.es-aviso');
+    await b.espera("window.__editor.cm.getCursor().line===5", 'la línea del \\input que falta');
+    // el modo se recuerda
+    assert.equal(await b.ev("localStorage.getItem('editor_esquema_modo')"), 'proyecto');
+    await b.abrir();
+    await b.espera("document.getElementById('esq-modo-proyecto').getAttribute('aria-pressed')==='true'", 'el modo recordado');
+    await b.clic('#esq-modo-fichero');
+    assert.equal(await b.ev("localStorage.getItem('editor_esquema_modo')"), 'fichero');
+  }, { ficheros: { 'main.tex': '\\documentclass{book}\n\\begin{document}\n\\chapter{Inicio}\n\\input{partes/uno}\n\\section{Cierre}\n\\input{no_existe}\n\\end{document}\n',
+    'partes/uno.tex': '\\chapter{Uno}\n\\section{Detalle}\n\\begin{figure}\\caption{Una figura}\\end{figure}\n' } }],
+  ['Esquema de todo el proyecto: se refresca al volver a la pestaña y al guardar, pero no al teclear', async (b, e) => {
+    await b.fichero('main.tex');
+    await b.clic('.ltabs button[data-ltab="esquema"]');
+    await b.clic('#esq-modo-proyecto');
+    const titulos = () => b.ev("[...document.querySelectorAll('#lista-esquema .nav-item')].map((n) => n.lastElementChild.textContent)");
+    await b.espera("document.querySelectorAll('#lista-esquema .nav-item').length===2", 'el esquema');
+    assert.deepEqual(await titulos(), ['Inicio', 'Uno']);
+    // un cambio por fuera: se ve al volver a la pestaña
+    e.escribir('partes/uno.tex', '\\chapter{Uno}\n\\section{Desde fuera}\n');
+    await b.clic('.ltabs button[data-ltab="ficheros"]');
+    await b.clic('.ltabs button[data-ltab="esquema"]');
+    await b.espera("document.querySelectorAll('#lista-esquema .nav-item').length===3", 'el cambio hecho por fuera');
+    assert.deepEqual(await titulos(), ['Inicio', 'Uno', 'Desde fuera']);
+    // teclear no pide nada; guardar, sí
+    await b.ev("window.__pedidos=0;const f=window.fetch;window.fetch=function(u){if(String(u).includes('esquema_proyecto'))window.__pedidos++;return f.apply(this,arguments)};1");
+    await b.alFinal();
+    await b.escribir('\n\\section{Tecleada}');
+    assert.equal(await b.ev('window.__pedidos'), 0, 'no se pide mientras se teclea');
+    await b.guardado();
+    await b.espera("document.querySelectorAll('#lista-esquema .nav-item').length===4", 'el esquema tras guardar');
+    assert.deepEqual(await titulos(), ['Inicio', 'Uno', 'Desde fuera', 'Tecleada']);
+    // sin el documento principal, un aviso en lugar de la lista
+    fs.unlinkSync(e.ruta('main.tex'));
+    await b.clic('.ltabs button[data-ltab="ficheros"]');
+    await b.clic('.ltabs button[data-ltab="esquema"]');
+    await b.espera("document.querySelectorAll('#lista-esquema .nav-item').length===0&&/no existe/.test(document.getElementById('esquema-vacio').textContent)", 'el aviso de que falta el principal');
+  }, { ficheros: { 'main.tex': '\\documentclass{book}\n\\begin{document}\n\\chapter{Inicio}\n\\input{partes/uno}\n\\end{document}\n', 'partes/uno.tex': '\\chapter{Uno}\n' } }],
 ];

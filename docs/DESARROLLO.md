@@ -41,6 +41,7 @@ Las herramientas se ejecutan como procesos aparte. Si se cierra el servidor dura
 | `tools\editor\buscar_re.py` | Búsqueda con expresiones regulares, con límite de tiempo |
 | `tools\editor\reemplazar.py`, `reemplazar_re.py` | Reemplazo en el proyecto: texto de reemplazo y comprobación de cada coincidencia. Con expresiones regulares corre en un proceso aparte, con límite de tiempo |
 | `tools\editor\renombrar.py` | Renombrar labels, citas y siglas: dónde está cada clave (con las expresiones de `check_refs.py`, comentarios incluidos) y qué nombres valen. La escritura la hace el mismo núcleo que el reemplazo (`_escribir_ediciones` en `server.py`) y comparten el deshacer |
+| `tools\editor\esquema.py` | Esquema de todo el proyecto (`GET /api/esquema_proyecto`): títulos, figuras y tablas del principal con los `\input`, `\include` y `\subfile` expandidos en su sitio |
 | `tools\editor\chat.py` | Chat: lanza el programa oficial `claude` con la sesión de cada usuario |
 | `tools\editor\asistente\CLAUDE.md` | Instrucciones del chat, que `chat.py` envía en cada mensaje |
 | `tools\editor\plantillas\basico\` | Plantilla «Documento básico» |
@@ -90,6 +91,18 @@ Una tabla desde la consola:
 ```powershell
 py tools\csv2booktabs.py datos.csv -o tabla.tex --label tab:datos
 ```
+
+## Esquema del proyecto
+
+`GET /api/esquema_proyecto` (solo lectura, con token y proyecto como el resto) devuelve `{principal, existe, items, truncado[, error]}`. Cada elemento es `{fichero, linea, nivel, tipo, texto, label}`.
+
+- **Orden.** Parte de `PRINCIPAL` y recorre los eventos de cada fichero por posición. Un `\input`, `\include` o `\subfile` se sustituye en ese punto por los elementos del fichero incluido: primero lo que el principal tiene antes, luego lo del incluido y después lo que sigue. Los nombres se resuelven como en `check_refs.py` (`raíz/nombre.tex` y, si no existe, `raíz/nombre`, siempre relativos a la raíz del proyecto), se salta el que lleva `#` y un nombre que cae fuera del proyecto cuenta como inexistente. Los comentarios se quitan con `strip_comment` de `check_refs.py`, así que un `\input` comentado no se expande.
+- **Separadores.** El servidor no emite elementos de separación: el cliente pinta uno cada vez que cambia `fichero` respecto al elemento anterior, también al volver al principal.
+- **Niveles.** Absolutos: `part` 0, `chapter` 1, `section` 2, `subsection` 3, `subsubsection` 4. Una figura o tabla (`figure`, `table`) va un nivel por debajo del último título visto en el orden del documento, con tope 5. Los avisos `falta`, `ciclo` y `limite` (en el fichero y la línea del `\input`) siguen la misma regla.
+- **Etiqueta de un título.** El primer `\label` dentro del título o el que va justo detrás, con solo espacios y saltos de línea de por medio. En una figura o tabla, el primer `\label` del entorno. Un título dentro de una macro (con `#`) no cuenta.
+- **Límites.** Un fichero que ya está en la pila de inclusión no se vuelve a expandir (`ciclo`). Profundidad máxima `MAX_PROFUNDIDAD` (20, con el principal en 0) y `MAX_ELEMENTOS` (5000, y `truncado` a verdadero) para que un `\input` repetido no multiplique la respuesta.
+- **Caché.** Lo analizado de cada fichero se guarda por ruta y se da por bueno mientras coincidan `st_mtime_ns` y el tamaño, con un candado. La expansión se recalcula entera en cada petición a partir de esos análisis, de modo que un fichero que aparece o desaparece se ve sin invalidar nada. Si un fichero cambia sin variar ni su tamaño ni su fecha, no se nota hasta que cambie una de las dos. La lectura es `utf-8-sig` con `errors="replace"`.
+- **Cliente.** `app.js` (sección «Esquema de todo el proyecto») lo pide al mostrar la pestaña en ese modo, tras guardar o cambiar ficheros por la propia aplicación y al cambiar de proyecto o de documento principal, nunca al teclear. El modo se guarda en `localStorage` (`editor_esquema_modo`). Pruebas: `test_esquema_proyecto.py` y los dos casos «Esquema de todo el proyecto» de `pruebas_ui\mejoras.js`.
 
 ## Seguridad
 

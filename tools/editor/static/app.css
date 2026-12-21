@@ -246,6 +246,13 @@ body.arrastrando iframe { pointer-events: none; }
 .nav-item mark { background: var(--linea-resaltada); color: var(--texto); border-radius: 2px; }
 .nav-item.es-part, .nav-item.es-chapter { font-weight: 600; }
 .nav-item.es-flotante { color: var(--texto-2); }
+.esq-modo { justify-content: stretch; gap: 2px; }
+.esq-modo button { flex: 1 1 0; min-width: 0; justify-content: center; background: var(--superficie-2); color: var(--texto-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.esq-modo button[aria-pressed="true"] { background: var(--acento-suave); color: var(--acento); font-weight: 600; }
+.esq-fichero { margin: var(--s2) 0 var(--s1); padding: var(--s1) var(--s2) 0; border-top: 1px solid var(--borde-suave); color: var(--texto-2); font-family: var(--font-mono); font-size: var(--fs-1); overflow-wrap: anywhere; }
+.esq-fichero:first-child { border-top: 0; margin-top: 0; }
+.nav-item.es-aviso { color: var(--aviso); font-style: italic; }
+.esq-nota { margin: var(--s2); color: var(--texto-2); font-size: var(--fs-1); }
 .form-buscar { padding: var(--s2); border-bottom: 1px solid var(--borde-suave); }
 .buscar-fila { display: flex; gap: var(--s1); }
 .buscar-fila input { flex: 1; min-width: 0; }
