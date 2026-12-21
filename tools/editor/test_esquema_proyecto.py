@@ -225,6 +225,72 @@ def test_fichero_vacio_o_sin_titulos(tmp_path):
     assert r["existe"] and r["items"] == []
 
 
+def test_cadena_de_inputs_repetidos_sin_titulos_se_corta_rapido(tmp_path):
+    n = 12
+    for i in range(n):
+        esc(tmp_path, f"f{i}.tex", f"\\input{{f{i + 1}}}\n" * 3)
+    esc(tmp_path, f"f{n}.tex", "Texto\n")
+    esc(tmp_path, "main.tex", "\\input{f0}\n")
+    import time
+    t0 = time.time()
+    r = ver(tmp_path)
+    assert r["truncado"] and time.time() - t0 < 5
+
+
+def test_un_r_suelto_cuenta_como_salto_de_linea(tmp_path):
+    esc(tmp_path, "main.tex", "\\chapter{A}\r\\section{B}\r\n\\section{C}\n")
+    assert [i["linea"] for i in ver(tmp_path)["items"]] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("nombre", ["C:/Windows/x", "C:x", "/etc/x", "\\\\servidor\\recurso\\x", "../fuera", "a/../../fuera", "a\\..\\..\\fuera"])
+def test_nombres_que_salen_de_la_raiz_ni_se_comprueban(tmp_path, nombre):
+    esc(tmp_path.parent, "fuera.tex", "\\chapter{Fuera}\n")
+    esc(tmp_path, "main.tex", "\\input{" + nombre + "}\n")
+    assert esquema.resolver(tmp_path.resolve(), nombre) is None
+    assert [i["tipo"] for i in ver(tmp_path)["items"]] == ["falta"]
+
+
+def test_un_enlace_simbolico_que_sale_de_la_raiz_no_se_sigue(tmp_path):
+    fuera = tmp_path / "fuera"
+    esc(fuera, "x.tex", "\\chapter{Fuera}\n")
+    raiz = tmp_path / "proy"
+    raiz.mkdir()
+    try:
+        os.symlink(fuera / "x.tex", raiz / "enlace.tex")
+    except (OSError, NotImplementedError):
+        pytest.skip("no se pueden crear enlaces simbólicos sin privilegios")
+    esc(raiz, "main.tex", "\\input{enlace}\n")
+    assert [i["tipo"] for i in ver(raiz)["items"]] == ["falta"]
+
+
+def test_flotante_con_subfiguras_toma_su_propio_pie_y_etiqueta(tmp_path):
+    esc(tmp_path, "main.tex",
+        "\\begin{figure}\n\\begin{subfigure}{.5\\linewidth}\\caption{Sub A}\\label{fig:a}\\end{subfigure}\n"
+        "\\begin{subfigure}{.5\\linewidth}\\caption{Sub B}\\end{subfigure}\n\\caption{General}\\label{fig:g}\n\\end{figure}\n"
+        "\\begin{table}\\begin{subtable}{1cm}\\caption{Solo sub}\\end{subtable}\\end{table}\n"
+        "\\begin{figure}\\begin{table}\\caption{Interna}\\end{table}\\caption{Externa}\\end{figure}\n")
+    assert [(i["texto"], i["label"]) for i in ver(tmp_path)["items"]] == [
+        ("General", "fig:g"), ("(sin título)", ""), ("Externa", ""), ("Interna", "")]
+
+
+def test_el_flotante_termina_en_el_end_de_su_clase(tmp_path):
+    esc(tmp_path, "main.tex", "\\begin{figure}\n\\caption{F}\n\\end{table}\n\\label{fig:tarde}\n\\end{figure}\n")
+    r = ver(tmp_path)
+    assert [(i["texto"], i["label"]) for i in r["items"]] == [("F", "fig:tarde")]
+
+
+def test_la_cache_expulsa_el_mas_antiguo_y_no_se_vacia(tmp_path, monkeypatch):
+    monkeypatch.setattr(esquema, "MAX_CACHE", 3)
+    esquema._cache.clear()
+    fs = [esc(tmp_path, f"f{i}.tex", f"\\chapter{{{i}}}\n") for i in range(4)]
+    for f in fs[:3]:
+        esquema.analizado(f)
+    esquema.analizado(fs[0])   # f0 se usa de nuevo: el más antiguo pasa a ser f1
+    esquema.analizado(fs[3])
+    claves = [os.path.basename(k) for k in esquema._cache]
+    assert len(claves) == 3 and "f1.tex" not in claves and "f0.tex" in claves
+
+
 # ------------------------------------------------------------ caché
 def test_la_cache_se_invalida_al_cambiar_el_fichero(tmp_path):
     esc(tmp_path, "main.tex", "\\input{b}\n")

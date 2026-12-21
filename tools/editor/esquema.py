@@ -22,6 +22,7 @@ de línea de por medio). Un \\label más lejos no se le atribuye. En una figura 
 """
 import bisect
 import os
+from collections import OrderedDict
 import re
 import sys
 import threading
@@ -33,13 +34,14 @@ if str(TOOLS) not in sys.path:
 import check_refs as cr  # noqa: E402
 
 MAX_PROFUNDIDAD = 20   # \input anidados (el principal es el 0)
-MAX_ELEMENTOS = 5000   # un \input repetido en cadena podría multiplicar el esquema sin límite
+MAX_ELEMENTOS = 5000   # elementos emitidos
+MAX_PASOS = 5000       # \input visitados: sin títulos de por medio, una cadena de \input repetidos crece como b^profundidad
 MAX_CACHE = 1000
 
 NIVEL = {"part": 0, "chapter": 1, "section": 2, "subsection": 3, "subsubsection": 4}
 RE_SEC = re.compile(r"\\(part|chapter|section|subsection|subsubsection)\*?\s*(?:\[[^\]]*\])?\s*\{")
 RE_FLOT_INI = re.compile(r"\\begin\{(figure|table)\*?\}")
-RE_FLOT_FIN = re.compile(r"\\end\{(figure|table)\*?\}")
+RE_SUBENTORNO = re.compile(r"\\begin\{(sub[A-Za-z]*|figure|table)\*?\}.*?\\end\{\1\*?\}", re.S)   # subfigure, subtable y flotantes anidados
 RE_CAPTION = re.compile(r"\\caption\*?\s*(?:\[[^\]]*\])?\s*\{")
 RE_LABEL = cr.RE_LABEL
 RE_LABEL_SEGUIDO = re.compile(r"\s*\\label\s*\{([^}]*)\}")
@@ -75,8 +77,20 @@ def _limpiar(s):
 
 def leer(path):
     """Texto sin comentarios y con el mismo número de líneas que el original (como check_refs.read_clean)."""
-    texto = path.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")
+    # \r suelto también es salto de línea para CodeMirror: así las líneas coinciden con las del editor
+    texto = path.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
     return "\n".join(cr.strip_comment(l) for l in texto.split("\n"))
+
+
+def _fin_flotante(t, ini):
+    """Posición del \\end del mismo entorno (figure con figure, table con table, con o sin *), contando los anidados."""
+    rx = re.compile(r"\\(begin|end)\{" + ini.group(1) + r"\*?\}")
+    prof = 1
+    for m in rx.finditer(t, ini.end()):
+        prof += 1 if m.group(1) == "begin" else -1
+        if prof == 0:
+            return m.start()
+    return None
 
 
 def analizar(t):
@@ -95,14 +109,15 @@ def analizar(t):
         eventos.append((m.start(), {"tipo": m.group(1), "linea": linea(m.start()), "nivel": NIVEL[m.group(1)],
                                     "texto": _limpiar(crudo) or SIN_TITULO, "label": lab.group(1).strip() if lab else ""}))
     for m in RE_FLOT_INI.finditer(t):
-        fin = RE_FLOT_FIN.search(t, m.end())
-        if fin:
-            cuerpo = t[m.end():fin.start()]
+        fin = _fin_flotante(t, m)
+        if fin is not None:
+            cuerpo = t[m.end():fin]
         else:   # sin \end: solo lo que quede de su línea
             salto = t.find("\n", m.end())
             cuerpo = t[m.end():len(t) if salto < 0 else salto]
+        cuerpo = RE_SUBENTORNO.sub(" ", cuerpo)   # el pie y la etiqueta son los del flotante, no los de sus subfiguras
         cap = RE_CAPTION.search(cuerpo)
-        texto = _limpiar(_hasta_cierre(t, m.end() + cap.end())[0]) if cap else ""
+        texto = _limpiar(_hasta_cierre(cuerpo, cap.end())[0]) if cap else ""
         lab = RE_LABEL.search(cuerpo)
         label = lab.group(1).strip() if lab else ""
         eventos.append((m.start(), {"tipo": m.group(1), "linea": linea(m.start()), "nivel": None,
@@ -118,7 +133,7 @@ def analizar(t):
 
 # Lo analizado de cada fichero, mientras no cambie. Se recalcula la expansión entera en cada petición, pero no
 # se vuelve a leer ni a analizar nada que siga igual. Clave: ruta; validez: (mtime_ns, tamaño).
-_cache = {}
+_cache = OrderedDict()   # el más antiguo (el menos usado) primero
 _cache_lock = threading.Lock()
 
 
@@ -128,18 +143,25 @@ def analizado(path):
     clave = os.path.normcase(str(path))
     with _cache_lock:
         c = _cache.get(clave)
-    if c and c[0] == sello:
-        return c[1]
+        if c and c[0] == sello:
+            _cache.move_to_end(clave)
+            return c[1]
     datos = analizar(leer(path))
     with _cache_lock:
-        if len(_cache) >= MAX_CACHE:
-            _cache.clear()
         _cache[clave] = (sello, datos)
+        _cache.move_to_end(clave)
+        while len(_cache) > MAX_CACHE:
+            _cache.popitem(last=False)
     return datos
 
 
 def resolver(raiz, nombre):
     """Como check_refs.collect_files: raiz/nombre.tex y, si no existe, raiz/nombre. None si no existe o cae fuera."""
+    n = nombre.replace("\\", "/")
+    # nada que salga de la raíz se comprueba siquiera: ni rutas absolutas, ni unidades, ni UNC, ni ..
+    if (not n or n.startswith("/") or re.match(r"^[A-Za-z]:", n) or ":" in n
+            or any(c == ".." for c in n.split("/"))):
+        return None
     p = raiz / (nombre + ".tex")
     if not p.is_file():
         p = raiz / nombre
@@ -157,6 +179,8 @@ class _Estado:
         self.items = []
         self.ultimo = -1   # nivel del último título visto
         self.truncado = False
+        self.pasos = 0
+        self.pila = set()   # rutas (normcase) que se están expandiendo ahora
 
     def rel(self, path):
         try:
@@ -172,8 +196,17 @@ class _Estado:
         return True
 
 
-def _expandir(est, path, pila, profundidad):
+def _expandir(est, path, profundidad):
     rel = est.rel(path)
+    clave = os.path.normcase(str(path))
+    est.pila.add(clave)
+    try:
+        _recorrer(est, path, rel, profundidad)
+    finally:
+        est.pila.discard(clave)
+
+
+def _recorrer(est, path, rel, profundidad):
     for e in analizado(path):
         if est.truncado:
             return
@@ -186,11 +219,15 @@ def _expandir(est, path, pila, profundidad):
             est.anadir({"fichero": rel, "linea": e["linea"], "nivel": nivel, "tipo": e["tipo"],
                         "texto": e["texto"], "label": e["label"]})
             continue
+        est.pasos += 1
+        if est.pasos > MAX_PASOS:
+            est.truncado = True
+            return
         destino = resolver(est.raiz, e["texto"])
         marca = None
         if destino is None:
             marca = "falta"
-        elif os.path.normcase(str(destino)) in {os.path.normcase(str(p)) for p in pila}:
+        elif os.path.normcase(str(destino)) in est.pila:
             marca = "ciclo"
         elif profundidad + 1 > MAX_PROFUNDIDAD:
             marca = "limite"
@@ -199,7 +236,7 @@ def _expandir(est, path, pila, profundidad):
                         "texto": e["texto"], "label": ""})
             continue
         try:
-            _expandir(est, destino, pila + [destino], profundidad + 1)
+            _expandir(est, destino, profundidad + 1)
         except OSError:   # desapareció o no se pudo leer entre la comprobación y la lectura
             est.anadir({"fichero": rel, "linea": e["linea"], "nivel": min(5, est.ultimo + 1), "tipo": "falta",
                         "texto": e["texto"], "label": ""})
@@ -218,7 +255,7 @@ def proyecto(raiz, principal):
         return res
     est = _Estado(raiz)
     try:
-        _expandir(est, main, [main], 0)
+        _expandir(est, main, 0)
     except OSError as e:
         res["error"] = f"No se pudo leer {principal}: {e}"
         return res

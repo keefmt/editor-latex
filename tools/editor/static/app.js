@@ -2738,7 +2738,7 @@
   const CLAVE_ESQ_MODO = 'editor_esquema_modo';
   state.esquema = { items: [], nodos: [], activo: -1, modo: lsGet(CLAVE_ESQ_MODO) === 'proyecto' ? 'proyecto' : 'fichero' };
   // El del proyecto: se pide al mostrar la pestaña, al guardar y al cambiar de proyecto, no al teclear
-  const esqProy = { datos: null, error: '', obsoleto: true, cargando: false, n: 0, timer: null };
+  const esqProy = { datos: null, error: '', obsoleto: true, cargando: false, timer: null };
 
   // Contenido de la llave abierta justo antes de `desde` (equilibrado; si no cierra, hasta fin de línea)
   function hastaCierre(t, desde) {
@@ -2882,22 +2882,27 @@
     if (d && d.truncado) cont.append(el('p', { class: 'esq-nota', text: 'El esquema es demasiado largo y se ha cortado.' }));
     cont.dataset.pintado = '1';
   }
-  // Índice del último título del fichero abierto que empieza en o antes de la línea del cursor (-1 si el fichero no sale)
+  // Índice del último título del fichero abierto que empieza en o antes de la línea del cursor (-1 si el fichero no sale).
+  // Si el fichero se incluye varias veces, solo vale la primera: la segunda empieza cuando las líneas vuelven a bajar.
   function tituloDelCursorEnProyecto(linea) {
-    let idx = -1;
-    state.esquema.items.forEach((it, i) => {
-      if (it.fichero !== state.path || esAvisoEsq(it) || it.tipo === 'figure' || it.tipo === 'table' || it.linea > linea) return;
-      if (idx < 0 || it.linea > state.esquema.items[idx].linea) idx = i;   // si el fichero sale dos veces, gana la primera
-    });
+    let idx = -1, ultima = 0;
+    const items = state.esquema.items;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.fichero !== state.path || esAvisoEsq(it) || it.tipo === 'figure' || it.tipo === 'table') continue;
+      if (it.linea < ultima) break;   // otra aparición del mismo fichero
+      ultima = it.linea;
+      if (it.linea <= linea) idx = i;
+    }
     return idx;
   }
   async function cargarEsquemaProyecto() {
     if (esqProy.cargando) { esqProy.obsoleto = true; return; }   // al terminar se vuelve a pedir
     esqProy.cargando = true; esqProy.obsoleto = false;
-    const n = ++esqProy.n, raiz = state.raiz;
+    const raiz = state.raiz, principal = state.principal;
     try {
       const r = await api('GET', '/api/esquema_proyecto');
-      if (raiz !== state.raiz || n !== esqProy.n) return;   // otro proyecto entretanto
+      if (raiz !== state.raiz || principal !== state.principal) return;   // otro proyecto u otro principal entretanto
       if (r.ok) { esqProy.datos = r.data; esqProy.error = ''; } else { esqProy.error = errTxt(r); esqProy.datos = null; }
       if (state.esquema.modo === 'proyecto') { pintarEsquema(true); resaltarEsquemaActivo(true); }
     } finally {
@@ -2910,7 +2915,7 @@
     esqProy.obsoleto = true;
     clearTimeout(esqProy.timer);
     if (state.esquema.modo !== 'proyecto' || $('panel-esquema').hidden) return;
-    esqProy.timer = setTimeout(cargarEsquemaProyecto, ms == null ? 400 : ms);
+    esqProy.timer = setTimeout(() => { if (state.esquema.modo === 'proyecto') cargarEsquemaProyecto(); }, ms == null ? 400 : ms);
   }
   function esquemaProyectoAlMostrar() {
     if (state.esquema.modo === 'proyecto') cargarEsquemaProyecto();   // siempre: el disco pudo cambiar por fuera
