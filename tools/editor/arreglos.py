@@ -517,8 +517,37 @@ def _regla_pdflatex(raiz, principal, status):
                   {principal: sha})]
 
 
+# 7: flotantes con [h] o [!h], que LaTeX cambia por su cuenta a [ht] / [!ht]
+_RE_AVISO_H = re.compile(r"`!?h' float specifier changed to `!?ht'")
+_RE_FLOTANTE_H = re.compile(r"(\\begin\s*\{(?:figure|table)\*?\}[ \t]*\[)(!?h)(\])")
+
+
+def _regla_especificador_h(raiz, principal, status):
+    msg = next((m for a in status.get("avisos") or [] if (m := _texto_status(a)) and _RE_AVISO_H.search(m)), None)
+    if not msg:
+        return []
+    cambios, shas, vistos, tipos = [], {}, set(), set()
+    for rel, doc, sha in _recorrer(raiz, principal):
+        for i, ln in enumerate(doc.contenidos):
+            s = _sin_comentario(ln)
+            if not _RE_FLOTANTE_H.search(s):
+                continue
+            nuevo = _RE_FLOTANTE_H.sub(lambda m: m.group(1) + "!htbp" + m.group(3), s) + ln[len(s):]
+            tipos.update(m.group(2) for m in _RE_FLOTANTE_H.finditer(s))
+            cambios.append({"fichero": rel, "linea": i + 1, "antes": ln, "despues": nuevo})
+            shas[rel] = sha
+            vistos.add(rel)
+    if not cambios:
+        return []
+    n = len(cambios)
+    que = " y ".join(f"[{t}]" for t in sorted(tipos))   # «[!h]» antes que «[h]»
+    desc = (f"Cambiar {que} por [!htbp] en {n} " + ("figura o tabla" if n == 1 else "figuras y tablas")
+            + f" ({', '.join(sorted(vistos))}): LaTeX ya lo hace por su cuenta; puede desplazar alguna figura.")
+    return [_prop("especificador_h", "avisos", msg, desc, cambios, shas)]
+
+
 REGLAS = (_regla_option_clash, _regla_paquete_repetido, _regla_unicode, _regla_etiqueta_duplicada,
-          _regla_bibtex_tipo, _regla_pdflatex)   # refs_indefinidas: sin regla, nunca hay propuesta
+          _regla_bibtex_tipo, _regla_pdflatex, _regla_especificador_h)   # refs_indefinidas: sin regla, nunca hay propuesta
 
 
 def proponer(raiz, principal, status):

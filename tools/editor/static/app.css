@@ -688,3 +688,9 @@ button.primario.inactivo, button.primario.inactivo:hover { background: transpare
 .arreglo-menos, .arreglo-mas { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1px var(--s2); }
 .arreglo-menos { background: var(--error-bg); color: var(--error); }
 .arreglo-mas { background: var(--ok-bg); color: var(--ok); }
+.informe-barra { display: flex; justify-content: flex-end; margin: 0 0 var(--s2); }
+.informe-btn { height: 24px; padding: 0 var(--s3); font-size: var(--fs-1); border: 1px solid var(--borde); border-radius: var(--r1); background: var(--superficie); color: var(--texto); cursor: pointer; }
+.informe-btn:hover { background: var(--acento-suave); border-color: var(--acento); }
+.informe-btn:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+.informe-dialogo p { margin: 0 0 var(--s3); }
+.informe-texto { margin: 0; max-height: 55vh; overflow: auto; padding: var(--s3); font: var(--fs-2)/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--superficie); border: 1px solid var(--borde-suave); border-radius: var(--r1); user-select: text; }

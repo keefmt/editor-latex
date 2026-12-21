@@ -1370,6 +1370,7 @@
     pintarInfoPdf(d.pdf, !d.ok);
     if (d.cancelado) { estadoBuild('Compilación cancelada'); return false; }
     state.lastBuild = d;
+    INF.texto = '';   // el informe guardado es de la compilación anterior
     marcarBuild();
     const sueltas = contar(d.citas_indefinidas) + contar(d.refs_indefinidas);
     const faltan = (d.avisos || []).filter((a) => /: el PDF sale sin ese texto\.$/.test(a)).length;   // \\include de un fichero que no está
@@ -1503,6 +1504,53 @@
     mensaje(okTxt);
     await compilar(false);
   }
+  // --- Informe para Claude: avisos agrupados y localizados en el fuente, para pegarlos al chat
+  const INF = { texto: '', ocupado: false };
+  async function generarInforme(guardar) {
+    const r = await api('POST', '/api/informe', { guardar: !!guardar }, 60000);
+    if (!r.ok) { mensaje('Informe: ' + errTxt(r), true); return null; }
+    INF.texto = r.data.markdown || '';
+    return r.data;
+  }
+  async function copiarInforme(txt) {
+    try { await navigator.clipboard.writeText(txt); return true; } catch (e) { /* sin permiso del portapapeles: se prueba con la selección */ }
+    const ta = el('textarea', { readonly: '', 'aria-hidden': 'true' });
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    ta.value = txt; document.body.append(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+  function informeAlChat() {
+    abrirPanel('panel', true);
+    mostrarPanel('chat');
+    $('chat-adjunto').value = 'informe';
+    $('chat-texto').value = '¿Cómo arreglo estos avisos de compilación?';
+    $('chat-texto').focus();
+  }
+  async function abrirInforme() {
+    if (INF.ocupado) return;
+    INF.ocupado = true;
+    let d;
+    try { d = await generarInforme(false); } finally { INF.ocupado = false; }
+    if (!d) return;
+    const pre = el('pre', { class: 'informe-texto', tabindex: '0' });
+    pre.textContent = d.markdown;
+    const cuerpo = el('div', { class: 'informe-dialogo' },
+      el('p', { class: 'ayuda', text: 'Resumen de la última compilación con los avisos agrupados y su sitio en el código. Cópialo o envíalo al chat.' }), pre);
+    const v = await dialogo('Informe para Claude', cuerpo, [
+      { texto: 'Copiar', alPulsar: async () => { const ok = await copiarInforme(INF.texto); mensaje(ok ? 'Informe copiado.' : 'No se pudo copiar el informe.', !ok); return false; } },
+      { texto: 'Guardar en build/', alPulsar: async () => {
+        const g = await generarInforme(true);
+        if (g) { pre.textContent = g.markdown; mensaje('Informe guardado en ' + g.ruta); }
+        return false;
+      } },
+      { texto: 'Enviar al chat', valor: 'chat', cls: 'primario' },
+      { texto: 'Cerrar', valor: false },
+    ], true);
+    if (v === 'chat') informeAlChat();
+  }
   function entrada(it, clase, sec) {
     const n = normItem(it);
     const arr = sec ? arregloDe(n.mensaje, sec) : null;
@@ -1532,6 +1580,10 @@
   function pintarLista() {
     const c = $('lista-build'); c.textContent = '';
     const b = state.lastBuild;
+    if (b && (contar(b.avisos) || contar(b.errores))) {
+      c.append(el('div', { class: 'informe-barra' },
+        el('button', { type: 'button', class: 'informe-btn', text: 'Informe para Claude', title: 'Avisos agrupados y localizados en el código, para pegar al chat', onclick: abrirInforme })));
+    }
     if (b) {
       // Con b.ok falso LaTeX se detuvo a medias: citas y referencias indefinidas no son fiables (como en marcarBuild)
       c.append(...[
@@ -4504,7 +4556,15 @@
     const mensaje = $('chat-texto').value.trim();
     if (!mensaje || CHAT.corte) return;
     const que = $('chat-adjunto').value;
-    const adjunto = !state.path || que === 'nada' ? '' : que === 'seleccion' ? cm.getSelection() : cm.getValue();
+    let adjunto, fichero;
+    if (que === 'informe') {   // no depende del fichero abierto
+      if (!INF.texto) await generarInforme(false);
+      if (!INF.texto) { chatAviso('No se pudo generar el informe: compila antes.'); return; }
+      adjunto = INF.texto; fichero = 'informe_avisos.md';
+    } else {
+      adjunto = !state.path || que === 'nada' ? '' : que === 'seleccion' ? cm.getSelection() : cm.getValue();
+      fichero = adjunto ? state.path : '';
+    }
     if (que === 'seleccion' && !adjunto) { chatAviso('No hay texto seleccionado en el editor.'); return; }
     const historial = CHAT.turnos.slice();
     nodoTurno({ de: 'usuario', texto: mensaje });
@@ -4518,7 +4578,7 @@
     try {
       const r = await fetch('/api/chat', {
         method: 'POST', headers: { ...cabeceras(), 'Content-Type': 'application/json' }, signal: CHAT.corte.signal,
-        body: JSON.stringify({ mensaje, historial, adjunto, fichero: adjunto ? state.path : '' }),
+        body: JSON.stringify({ mensaje, historial, adjunto, fichero }),
       });
       if (!r.ok) error = ((await r.json().catch(() => null)) || {}).error || 'Error HTTP ' + r.status;
       else {

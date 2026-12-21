@@ -48,6 +48,7 @@ import chat  # noqa: E402
 import copia_seguridad  # noqa: E402
 import diagnostico  # noqa: E402
 import historial  # noqa: E402
+import informe  # noqa: E402
 import importar_zip  # noqa: E402
 import motor  # noqa: E402
 import proyectos  # noqa: E402
@@ -2476,6 +2477,28 @@ def api_arreglos_deshacer(b):
     return dict(r, historial=arreglos.historial(ROOT))
 
 
+def api_informe(b):
+    """Informe de la ultima compilacion para pegarlo a Claude. {guardar?: bool} -> {markdown, ruta?}"""
+    guardar = b.get("guardar")
+    if guardar is not None and not isinstance(guardar, bool):
+        raise ApiError(400, "«guardar» debe ser verdadero o falso.")
+    _sin_compilar()
+    st, _ = _estado_ultima_build()
+    if st is None:
+        raise ApiError(404, "Todavía no hay una compilación: compila antes de generar el informe.")
+    props = arreglos.proponer(ROOT, PRINCIPAL, st)
+    md = informe.generar_desde_build(ROOT, PRINCIPAL, props)
+    if md is None:
+        raise ApiError(404, "Todavía no hay una compilación: compila antes de generar el informe.")
+    r = {"markdown": md}
+    if guardar:
+        try:
+            r["ruta"] = informe.guardar(ROOT, md)
+        except OSError as e:
+            raise ApiError(500, f"No se pudo guardar el informe: {e}")
+    return r
+
+
 def api_actualizar_aplicar():
     try:
         return actualizar.aplicar(APP)
@@ -2765,6 +2788,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/arreglos/proponer": lambda: api_arreglos_proponer(b),
                 "/api/arreglos/aplicar": lambda: api_arreglos_aplicar(b),
                 "/api/arreglos/deshacer": lambda: api_arreglos_deshacer(b),
+                "/api/informe": lambda: api_informe(b),
                 "/api/build_cancel": api_build_cancel,
                 "/api/word": api_word,
                 "/api/check_refs": api_check_refs,

@@ -268,6 +268,55 @@ def test_ruta_fuera_de_la_raiz_se_rechaza(tmp_path):
     assert fuera.read_bytes() == b"a\n"
 
 
+# ------------------------------------------------------------ regla 7: especificador_h
+AV_H = "LaTeX Warning: `!h' float specifier changed to `!ht'."
+MAIN_H = ("\\begin{document}\n\\input{cap}\n\\begin{figure}[!h]\n\\end{figure}\n"
+          "\\begin{table}[htbp]\n\\end{table}\n% \\begin{figure}[h]\n\\begin{figure}[t]\n\\begin{figure*}[!h] % [h]\n")
+CAP_H = "\\begin{table}[h]\n\\begin{table*} [!h]\n\\end{table*}\n\\begin{figure}[!h]\\begin{figure}[h]\n"
+
+
+def proyecto_h(tmp_path):
+    escribir(tmp_path, "main.tex", MAIN_H.replace("\n", "\r\n"))   # CRLF: se conserva
+    escribir(tmp_path, "cap.tex", CAP_H)
+
+
+def test_especificador_h_varios_ficheros(tmp_path):
+    proyecto_h(tmp_path)
+    p = ciclo(tmp_path, {"avisos": [AV_H, AV_H]}, "especificador_h")
+    assert [(c["fichero"], c["linea"]) for c in p["cambios"]] == [("main.tex", 3), ("main.tex", 9), ("cap.tex", 1), ("cap.tex", 2), ("cap.tex", 4)]
+    assert p["objetivo"] == {"seccion": "avisos", "mensaje": AV_H}
+    assert "[!h] y [h] por [!htbp] en 5 figuras y tablas (cap.tex, main.tex)" in p["descripcion"]
+    assert set(p["sha"]) == {"main.tex", "cap.tex"}
+    assert p["id"] == ciclo(tmp_path, {"avisos": [AV_H]}, "especificador_h")["id"]   # determinista
+    d = con_deshacer(tmp_path, p, ["main.tex", "cap.tex"])
+    assert d["main.tex"] == MAIN_H.replace("[!h]\n", "[!htbp]\n").replace("[!h] % [h]", "[!htbp] % [h]").replace("\n", "\r\n").encode()
+    assert d["cap.tex"] == b"\\begin{table}[!htbp]\n\\begin{table*} [!htbp]\n\\end{table*}\n\\begin{figure}[!htbp]\\begin{figure}[!htbp]\n"
+
+
+def test_especificador_h_sin_aviso_no_propone(tmp_path):
+    proyecto_h(tmp_path)
+    assert arreglos.proponer(tmp_path, "main.tex", {"avisos": ["LaTeX Warning: Float too large for page by 3pt on input line 4."]}) == []
+    assert arreglos.proponer(tmp_path, "main.tex", {"avisos": []}) == []
+
+
+def test_especificador_h_sin_flotantes_h_no_propone(tmp_path):
+    escribir(tmp_path, "main.tex", "\\begin{figure}[htbp]\n\\begin{figure}[t]\n% \\begin{table}[h]\n\\begin{figure}\n")
+    assert arreglos.proponer(tmp_path, "main.tex", {"avisos": [AV_H]}) == []
+
+
+def test_especificador_h_acepta_aviso_con_h_sola(tmp_path):
+    escribir(tmp_path, "main.tex", "\\begin{table}[h]\n")
+    p = ciclo(tmp_path, {"avisos": ["LaTeX Warning: `h' float specifier changed to `ht'."]}, "especificador_h")
+    assert "Cambiar [h] por [!htbp] en 1 figura o tabla (main.tex)" in p["descripcion"]
+    assert con_deshacer(tmp_path, p, ["main.tex"])["main.tex"] == b"\\begin{table}[!htbp]\n"
+
+
+def test_especificador_h_no_toca_ficheros_no_alcanzables(tmp_path):
+    escribir(tmp_path, "main.tex", "\\begin{document}\n")
+    escribir(tmp_path, "suelto.tex", "\\begin{figure}[!h]\n")
+    assert arreglos.proponer(tmp_path, "main.tex", {"avisos": [AV_H]}) == []
+
+
 # ------------------------------------------------------------ API del servidor
 @pytest.fixture
 def proyecto(tmp_path, monkeypatch):
