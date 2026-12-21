@@ -47,6 +47,7 @@ import capitulos  # noqa: E402
 import chat  # noqa: E402
 import copia_seguridad  # noqa: E402
 import diagnostico  # noqa: E402
+import esquema  # noqa: E402
 import historial  # noqa: E402
 import informe  # noqa: E402
 import importar_zip  # noqa: E402
@@ -1290,6 +1291,11 @@ def api_wordcount():
             except OSError:
                 pass
     return {"palabras": total, "ficheros": n}
+
+
+def api_esquema_proyecto():
+    """Esquema de todo el proyecto en orden de documento, con los \\input expandidos en su sitio (ver esquema.py)."""
+    return esquema.proyecto(ROOT, PRINCIPAL)
 
 
 # ------------------------------------------------------------ compilacion
@@ -2761,6 +2767,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/todos": api_todos,
                 "/api/recursos": api_recursos,
                 "/api/wordcount": api_wordcount,
+                "/api/esquema_proyecto": api_esquema_proyecto,
                 "/api/file": lambda: api_file_get(q),
                 "/api/filestat": lambda: api_filestat(q),
                 "/api/historial": lambda: api_historial(q),
