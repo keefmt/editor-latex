@@ -41,6 +41,7 @@ if str(TOOLS) not in sys.path:
 from build import copiar, pdf_completo  # noqa: E402
 from trabajo_win import Trabajo  # noqa: E402
 import actualizar  # noqa: E402
+import arreglos  # noqa: E402
 import ajustes  # noqa: E402
 import capitulos  # noqa: E402
 import chat  # noqa: E402
@@ -2427,6 +2428,54 @@ def api_miktex_autoinstalar(b):
     return diagnostico.arreglar_autoinstalar()
 
 
+# ------------------------------------------------------------ arreglos automaticos
+ARREGLOS = {}   # id -> propuesta completa (con los sha internos); el cliente solo manda el id
+
+
+def _publica(p):
+    return {k: v for k, v in p.items() if k != "sha"}
+
+
+def _sin_compilar():
+    if BUILD_LOCK.locked():
+        raise ApiError(409, "Hay una compilación en curso: espera a que termine.")
+
+
+def api_arreglos_proponer(b):
+    """Propuestas para lo que dejo la ultima compilacion (build/status.json) + arreglos que se pueden deshacer."""
+    st, _ = _estado_ultima_build()
+    props = arreglos.proponer(ROOT, PRINCIPAL, st) if st else []
+    ARREGLOS.clear()
+    ARREGLOS.update({p["id"]: p for p in props})
+    return {"arreglos": [_publica(p) for p in props], "historial": arreglos.historial(ROOT)}
+
+
+def api_arreglos_aplicar(b):
+    if b.get("confirmado") is not True:
+        raise ApiError(400, "Hay que confirmar el arreglo antes de aplicarlo.")
+    p = ARREGLOS.get(b.get("id"))
+    if not p:
+        raise ApiError(404, "Ese arreglo ya no está disponible: vuelve a compilar para recalcularlo.")
+    _sin_compilar()
+    for c in p["cambios"]:
+        safe_rel(c["fichero"])
+    try:
+        r = arreglos.aplicar(ROOT, p)
+    except arreglos.ErrorArreglo as e:
+        raise ApiError(e.codigo, e.mensaje)
+    ARREGLOS.pop(p["id"], None)
+    return dict(r, historial=arreglos.historial(ROOT))
+
+
+def api_arreglos_deshacer(b):
+    _sin_compilar()
+    try:
+        r = arreglos.deshacer(ROOT, b.get("id"))
+    except arreglos.ErrorArreglo as e:
+        raise ApiError(e.codigo, e.mensaje)
+    return dict(r, historial=arreglos.historial(ROOT))
+
+
 def api_actualizar_aplicar():
     try:
         return actualizar.aplicar(APP)
@@ -2713,6 +2762,9 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/renombrar": lambda: api_renombrar(b),
                 "/api/motor": lambda: api_motor(b),
                 "/api/build": lambda: api_build(b),
+                "/api/arreglos/proponer": lambda: api_arreglos_proponer(b),
+                "/api/arreglos/aplicar": lambda: api_arreglos_aplicar(b),
+                "/api/arreglos/deshacer": lambda: api_arreglos_deshacer(b),
                 "/api/build_cancel": api_build_cancel,
                 "/api/word": api_word,
                 "/api/check_refs": api_check_refs,

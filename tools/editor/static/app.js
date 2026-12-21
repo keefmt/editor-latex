@@ -1386,6 +1386,7 @@
       estadoBuild(n + (n === 1 ? ' error' : ' errores') + ' · ' + seg, 'error', true);
     }
     pintarLista();
+    cargarArreglos();   // sin esperar: los botones «Arreglar» aparecen cuando el servidor responde
     if (d.ok && !sueltas && !faltan) mostrarPanel('pdf');
     else { abrirPanel('panel', true); mostrarPanel('build'); }   // con errores no se sale de la concentración
     return !!d.ok;
@@ -1456,8 +1457,55 @@
     return seccion(titulo, items, clase, true);
   }
 
-  function entrada(it, clase) {
+  // --- Arreglos sugeridos: el servidor propone cambios exactos de líneas; solo se aplican si se confirma aquí
+  const ARR = { lista: [], historial: [], ocupado: false };
+  const arregloDe = (mensaje, sec) => ARR.lista.find((p) => p.objetivo.seccion === sec && p.objetivo.mensaje.trim() === String(mensaje).trim());
+  async function cargarArreglos() {
+    const r = await api('POST', '/api/arreglos/proponer', {});
+    if (!r.ok) return;   // sin propuestas: la lista de errores sigue como siempre
+    ARR.lista = r.data.arreglos || []; ARR.historial = r.data.historial || [];
+    pintarLista();
+  }
+  function botonArreglo(p) {
+    const b = el('button', { type: 'button', class: 'arreglo-btn', text: 'Arreglar', title: p.descripcion });
+    b.addEventListener('click', (e) => { e.stopPropagation(); abrirArreglo(p); });
+    b.addEventListener('keydown', (e) => e.stopPropagation());   // Enter no debe saltar al fichero
+    return b;
+  }
+  function diffArreglo(c) {
+    const filas = [];
+    if (c.antes !== null) filas.push(el('div', { class: 'arreglo-menos', text: '- ' + c.antes }));
+    filas.push(el('div', { class: 'arreglo-mas', text: '+ ' + c.despues }));
+    return el('div', { class: 'arreglo-cambio' }, el('div', { class: 'arreglo-donde', text: c.fichero + ':' + (c.antes === null ? 'antes de la línea ' : 'línea ') + c.linea }),
+      el('pre', { class: 'arreglo-diff' }, filas));
+  }
+  async function abrirArreglo(p) {
+    if (ARR.ocupado) return;
+    const ok = await dialogo('Aplicar arreglo', el('div', { class: 'arreglo-dialogo' },
+      el('p', { text: p.descripcion }), p.cambios.map(diffArreglo)),
+    [{ texto: 'Cancelar', valor: false }, { texto: 'Aplicar y recompilar', valor: true, cls: 'primario' }], true);
+    if (!ok) return;
+    await operarArreglo('/api/arreglos/aplicar', { id: p.id, confirmado: true }, 'Arreglo aplicado: ' + p.descripcion);
+  }
+  async function deshacerArreglo() {
+    const u = ARR.historial[0];
+    if (u) await operarArreglo('/api/arreglos/deshacer', { id: u.id }, 'Arreglo deshecho: ' + u.descripcion);
+  }
+  // Guarda lo abierto, llama al servidor, recarga lo tocado que esté abierto y recompila
+  async function operarArreglo(url, cuerpo, okTxt) {
+    ARR.ocupado = true;
+    let r;
+    try {
+      r = await operarEnProyecto(() => api('POST', url, cuerpo, 60000), (d) => d.ficheros || [], (txt) => mensaje(txt, true));
+    } finally { ARR.ocupado = false; }
+    if (!r) { await cargarArreglos(); return; }   // el error ya se ha mostrado; las propuestas se recalculan
+    ARR.historial = r.data.historial || [];
+    mensaje(okTxt);
+    await compilar(false);
+  }
+  function entrada(it, clase, sec) {
     const n = normItem(it);
+    const arr = sec ? arregloDe(n.mensaje, sec) : null;
     const clic = !!(n.fichero && n.linea > 0);
     const donde = n.fichero ? n.fichero + (n.linea ? ':' + n.linea : '') : '';
     const x = clase === 'error' ? explicar(n.mensaje) : null, sitio = donde ? el('span', { class: 'donde', text: donde }) : null;
@@ -1465,16 +1513,17 @@
       class: 'entrada ' + clase + (clic ? ' clic' : '') + (x ? ' explicada' : ''),
       role: clic ? 'button' : null, tabindex: clic ? '0' : null,
     }, ...(x ? [el('strong', { text: x.titulo }), sitio, x.codigo ? el('code', { text: x.codigo }) : null,
-      el('span', { class: 'orig', lang: 'en', text: 'LaTeX: ' + x.original.replace(/^LaTeX Error: /, '') })] : [sitio, el('span', { text: n.mensaje })]));
+      el('span', { class: 'orig', lang: 'en', text: 'LaTeX: ' + x.original.replace(/^LaTeX Error: /, '') })] : [sitio, el('span', { text: n.mensaje })]),
+    arr ? botonArreglo(arr) : null);
     // si el problema está en PROB.lista, la línea es la de ahora (las ediciones la mueven)
     return clic ? activable(fila, () => {
       const p = PROB.lista.find((x) => x.item === it);
       openFile(n.fichero, p ? lineaDe(p) : n.linea);
     }) : fila;
   }
-  function seccion(titulo, items, clase, plegar) {
+  function seccion(titulo, items, clase, plegar, sec) {
     if (!items || !items.length) return null;
-    const cuerpo = items.map((it) => entrada(it, clase));
+    const cuerpo = items.map((it) => entrada(it, clase, sec));
     if (plegar && items.length > 20) {
       return el('details', null, el('summary', { text: titulo + ' (' + items.length + ')' }), cuerpo);
     }
@@ -1486,15 +1535,21 @@
     if (b) {
       // Con b.ok falso LaTeX se detuvo a medias: citas y referencias indefinidas no son fiables (como en marcarBuild)
       c.append(...[
-        seccion('Errores', b.errores, 'error', false),
+        seccion('Errores', b.errores, 'error', false, 'errores'),
         b.errores_de_mas ? el('p', { class: 'ayuda', text: (b.errores_de_mas === 1 ? 'Hay 1 error más.' : 'Hay ' + b.errores_de_mas + ' errores más.')
           + ' Corrige primero estos: los demás suelen ser consecuencia.' }) : null,
         b.ok ? seccion('Citas indefinidas', b.citas_indefinidas, 'error', false) : null,
         b.ok ? seccion('Referencias indefinidas', b.refs_indefinidas, 'error', false) : null,
         !b.ok && (contar(b.citas_indefinidas) || contar(b.refs_indefinidas))
           ? el('p', { class: 'ayuda', text: 'Las citas y referencias se comprueban cuando la compilación termina sin errores.' }) : null,
-        seccion('Avisos', b.avisos, 'aviso', true),
+        seccion('Avisos', b.avisos, 'aviso', true, 'avisos'),
       ].filter(Boolean));
+    }
+    const sug = ARR.lista.filter((p) => p.objetivo.seccion === 'preambulo');
+    if (b && (sug.length || ARR.historial.length)) {
+      c.append(el('div', { class: 'arreglo-seccion' }, el('h4', { text: 'Arreglos sugeridos' + (sug.length ? ' (' + sug.length + ')' : '') }),
+        sug.map((p) => el('div', { class: 'entrada aviso' }, el('span', { text: p.objetivo.mensaje + ' Arreglo: ' + p.descripcion.charAt(0).toLowerCase() + p.descripcion.slice(1) }), botonArreglo(p))),
+        ARR.historial.length ? el('button', { type: 'button', class: 'arreglo-btn', text: 'Deshacer último arreglo', title: ARR.historial[0].descripcion, onclick: deshacerArreglo }) : null));
     }
     const w = seccion('Exportación a Word: revisa esto', state.lastWord, 'aviso', true);
     if (w) c.append(w);

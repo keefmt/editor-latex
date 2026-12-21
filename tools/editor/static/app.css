@@ -674,3 +674,17 @@ body.concentrado #editor-wrap .CodeMirror { left: max(0px, calc((100% - var(--an
 .rn-resid[hidden] { display: none; }
 .rn-resid-t { margin: 0 0 var(--s1); font-weight: 600; }
 button.primario.inactivo, button.primario.inactivo:hover { background: transparent; color: var(--texto-2); border-color: var(--borde); cursor: not-allowed; }
+
+/* ===== Arreglos sugeridos ===== */
+.arreglo-btn { margin-left: auto; flex: none; height: 24px; padding: 0 var(--s3); font-size: var(--fs-1); border: 1px solid var(--acento); border-radius: var(--r1); background: var(--superficie); color: var(--acento); cursor: pointer; }
+.arreglo-btn:hover { background: var(--acento-suave); }
+.arreglo-btn:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+.entrada.explicada .arreglo-btn { margin-left: 0; }
+.arreglo-seccion { margin: var(--s2) 0; }
+.arreglo-dialogo p { margin: 0 0 var(--s3); }
+.arreglo-cambio { margin-bottom: var(--s3); }
+.arreglo-donde { font: var(--fs-1) var(--font-mono); color: var(--texto-2); margin-bottom: var(--s1); }
+.arreglo-diff { margin: 0; font: var(--fs-2)/1.5 var(--font-mono); overflow-x: auto; border: 1px solid var(--borde-suave); border-radius: var(--r1); }
+.arreglo-menos, .arreglo-mas { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1px var(--s2); }
+.arreglo-menos { background: var(--error-bg); color: var(--error); }
+.arreglo-mas { background: var(--ok-bg); color: var(--ok); }
