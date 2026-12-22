@@ -1179,4 +1179,26 @@ module.exports = [
     await b.clic('.ltabs button[data-ltab="esquema"]');
     await b.espera("document.querySelectorAll('#lista-esquema .nav-item').length===0&&/no existe/.test(document.getElementById('esquema-vacio').textContent)", 'el aviso de que falta el principal');
   }, { ficheros: { 'main.tex': '\\documentclass{book}\n\\begin{document}\n\\chapter{Inicio}\n\\input{partes/uno}\n\\end{document}\n', 'partes/uno.tex': '\\chapter{Uno}\n' } }],
+  ['Comandos de LaTeX: recomendados arriba, búsqueda por uso e inserción en el cursor o alrededor de la selección', async (b, e) => {
+    await b.fichero(C1);
+    await b.clic('#btn-comandos');
+    await titulo(b, 'Comandos de LaTeX');
+    assert.equal(await b.ev("document.querySelector('.guia-lista h4').textContent"), 'Recomendados');
+    // por uso y sin acentos; Enter inserta el primero, alrededor de lo seleccionado y en un solo paso de Deshacer
+    await b.tecla('Escape');
+    await b.ev("(()=>{const c=window.__editor.cm;c.setValue('uno marea|x dos');c.setSelection({line:0,ch:4},{line:0,ch:11});return 1})()");
+    await b.clic('#btn-comandos'); await titulo(b, 'Comandos de LaTeX');
+    await b.escribir('negrita');
+    assert.ok(await b.ev("document.querySelector('.guia-fila code').textContent.startsWith('\\\\textbf{')"), 'negrita encuentra \\textbf');
+    await b.tecla('Enter');
+    await b.espera("window.__editor.cm.getValue()==='uno \\\\textbf{marea|x} dos'", 'la selección en negrita');
+    await b.ev('window.__editor.cm.undo(),1');
+    assert.equal(await b.ev('window.__editor.cm.getValue()'), 'uno marea|x dos', 'se deshace de una vez');
+    // sin coincidencias, aviso; Esc sale sin insertar
+    await b.clic('#btn-comandos'); await titulo(b, 'Comandos de LaTeX');
+    await b.escribir('zzz');
+    assert.ok(/Ningún comando/.test(await b.ev("document.querySelector('.guia-lista').textContent")));
+    await b.tecla('Enter'); await b.tecla('Escape');
+    assert.equal(await b.ev('window.__editor.cm.getValue()'), 'uno marea|x dos');
+  }],
 ];

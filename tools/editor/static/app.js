@@ -1638,6 +1638,7 @@
   $('btn-refs').addEventListener('click', comprobarRefs);
   $('btn-entregar').addEventListener('click', antesDeEntregar);
   $('btn-word').addEventListener('click', exportarWord);
+  $('btn-comandos').addEventListener('click', abrirGuia);
   $('btn-sumatra').addEventListener('click', async () => {
     const r = await api('POST', '/api/sumatra');
     if (!r.ok) mensaje('SumatraPDF: ' + errTxt(r), true);
@@ -3722,6 +3723,48 @@
     else if (v === 'ajustes') abrirAjustes();
   }
 
+  // --- Guía de comandos LaTeX (Mayús+F1). El catálogo vive en static/guia_latex.js (window.GuiaLatex)
+  async function abrirGuia() {
+    let elegido = null;
+    const q = el('input', { type: 'text', id: 'guia-q', placeholder: 'Buscar por comando o por uso: negrita, tabla, cita…', 'aria-label': 'Buscar un comando', autocomplete: 'off', spellcheck: 'false' });
+    const lista = el('div', { class: 'guia-lista' });
+    const elegir = (x) => {
+      elegido = x;
+      [...$('modal-botones').children].find((b) => b.textContent === 'Cerrar').click();
+    };
+    const pintar = () => {
+      const grupos = window.GuiaLatex.buscar(q.value);
+      lista.textContent = '';
+      lista.scrollTop = 0;
+      if (!grupos.length) lista.append(el('p', { class: 'vacio-nav', role: 'status', text: 'Ningún comando coincide.' }));
+      for (const [g, l] of grupos) {
+        lista.append(el('section', { class: l === window.GuiaLatex.RECOMENDADOS ? 'recomendados' : '' }, el('h4', { text: g }),
+          ...l.map((x) => el('button', { type: 'button', class: 'guia-fila', onclick: () => elegir(x) },
+            el('code', { text: window.GuiaLatex.muestra(x.tpl) }),
+            el('span', { class: 'guia-uso' }, x.para, x.paq ? el('span', { class: 'guia-paq', text: ' Paquete: ' + x.paq + '.' }) : '')))));
+      }
+    };
+    q.addEventListener('input', pintar);
+    q.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing || e.repeat || !q.value.trim()) return;
+      const b = lista.querySelector('.guia-fila');
+      if (b) { e.preventDefault(); b.click(); }
+    });
+    pintar();
+    await dialogo('Comandos de LaTeX', el('div', { class: 'guia' }, q,
+      el('p', { class: 'guia-pista', text: 'Pulsa un comando para insertarlo en el cursor. Si hay texto seleccionado, queda dentro.' }), lista), [{ texto: 'Cerrar', valor: null }]);
+    if (elegido) insertarComando(elegido.tpl);
+  }
+  function insertarComando(tpl) {
+    if (cm.getOption('readOnly')) { mensaje('No se ha insertado: abre antes un fichero editable.', true); return; }
+    cm.operation(() => {   // un solo paso de Deshacer
+      const sel = cm.getSelection();
+      window.TesisAutocomplete.insertar(cm, tpl, cm.getCursor('from'), cm.getCursor('to'));
+      if (sel && tpl.includes('|')) cm.replaceSelection(sel);
+    });
+    cm.focus();
+  }
+
   // --- Paleta de comandos (Ctrl/Cmd+K)
   const normTxt = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const clic = (id) => () => $(id).click();
@@ -3777,6 +3820,7 @@
       { etq: 'Ir al error siguiente', tipo: 'F8', grupo: 'Compilar y PDF', ic: 'i-alerta', run: () => irAProblema(1) },
       { etq: 'Abrir la tabla, la etiqueta o la cita bajo el cursor', tipo: 'F12', grupo: 'Escribir', ic: 'i-fichero', run: () => irADestino(destinoEn(cm.getCursor())), ok: () => !!state.path },
       { etq: 'Renombrar la clave bajo el cursor (label, cita o sigla)…', tipo: 'Mayús+F2', grupo: 'Escribir', alias: 'renombrar label etiqueta cita sigla clave referencia', ic: 'i-lapiz', run: dialogoRenombrarClave, ok: () => !!state.path && /\.tex$/i.test(state.path) },
+      { etq: 'Comandos de LaTeX: para qué sirve cada uno', tipo: 'Mayús+F1', grupo: 'Escribir', alias: 'guia ayuda latex chuleta lista ordenes', ic: 'i-comandos', run: abrirGuia },
       { etq: 'Atajos de teclado', tipo: 'F1', grupo: 'Ventana', ic: 'i-lista', run: abrirAtajos },
       { etq: 'Ajustes', tipo: 'Acción', alias: 'preferencias configuracion opciones tema letra autoguardado tabulador sumatra copias miktex', ic: 'i-ajustes', run: abrirAjustes },
       { etq: 'Exportar pendientes (TODOs)', tipo: 'Acción', alias: 'todo todos pendientes exportar imprimir autor', ic: 'i-lista', run: exportarPendientes, ok: () => !!PROYECTO },
@@ -3882,7 +3926,7 @@
       const k = (e.key || '').toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
       const libre = $('modal-fondo').hidden && $('inicio').hidden && !paletaAbierta();
       const atajo = (f) => { e.preventDefault(); e.stopPropagation(); if (libre && !e.repeat) f(); };
-      if (k === 'f1' && !ctrl && !e.altKey && !e.shiftKey) { atajo(abrirAtajos); return; }
+      if (k === 'f1' && !ctrl && !e.altKey) { atajo(e.shiftKey ? abrirGuia : abrirAtajos); return; }
       if (e.altKey && !ctrl) {
         if (k === 'w') atajo(() => cerrarFichero(state.path));
         else if (k === 'pagedown') atajo(() => ficheroVecino(1));

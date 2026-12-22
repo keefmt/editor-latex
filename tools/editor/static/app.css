@@ -131,10 +131,10 @@ a { color: var(--acento); }
 #cabecera button.primario { background: var(--acento); color: var(--sobre-acento); }
 #cabecera button.primario:hover:not(:disabled) { background: var(--acento-hover); color: var(--sobre-acento); }
 #cabecera button.primario:disabled { background: transparent; color: var(--texto-2); }
-/* Por debajo de 1100 px «Descargar LaTeX» y «Copia de seguridad» quedan solo con el icono, del tamaño de los solo-icono */
-@media (max-width: 1100px) {
-  #cabecera :is(#btn-zip, #btn-copia) { padding: 0; width: var(--h-control); justify-content: center; }
-  #cabecera :is(#btn-zip, #btn-copia) span { display: none; }
+/* Por debajo de 1260 px «Comandos», «Descargar LaTeX» y «Copia de seguridad» quedan solo con el icono, del tamaño de los solo-icono */
+@media (max-width: 1260px) {
+  #cabecera :is(#btn-zip, #btn-copia, #btn-comandos) { padding: 0; width: var(--h-control); justify-content: center; }
+  #cabecera :is(#btn-zip, #btn-copia, #btn-comandos) span { display: none; }
 }
 #cabecera button:hover:not(:disabled) { background: var(--superficie); color: var(--texto); }
 .logo { width: 24px; height: 24px; flex: none; }
@@ -620,6 +620,22 @@ li.CodeMirror-hint-active .ac-desc, li.CodeMirror-hint-active .ac-cursor, li.Cod
 .atajo-mas { color: var(--texto-2); }
 @media (max-width: 800px) { .atajos-cols { columns: 1; } }
 @media (max-width: 480px) { .atajos dl { grid-template-columns: 1fr; } .atajos dd { margin-bottom: var(--s1); } }
+
+/* ===== Guía de comandos LaTeX (Mayús+F1) ===== */
+#modal:has(.guia) { width: min(860px, 94vw); }
+#guia-q { width: 100%; }
+.guia-pista { color: var(--texto-2); font-size: var(--fs-2); }
+.guia-lista { height: calc(90vh - 270px); min-height: 160px; overflow: auto; padding-right: var(--s1); }
+.guia h4 { margin: var(--s4) 0 var(--s1); font-size: var(--fs-2); color: var(--texto-2); }
+.guia-lista > section:first-child h4 { margin-top: 0; }
+.guia-lista > section.recomendados { padding: var(--s3); border-radius: var(--r2); background: var(--superficie-2); }
+#modal .guia-fila { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: baseline; gap: var(--s1) var(--s3); width: 100%; height: auto; padding: 6px var(--s2); border: 0; border-radius: var(--r1); background: transparent; color: var(--texto); font-weight: 400; text-align: left; white-space: normal; }
+#modal .guia-fila:hover { background: var(--acento-suave); }
+#modal .guia-fila:focus-visible { outline-offset: -2px; }
+.guia-fila code { font: var(--fs-2)/1.4 var(--font-mono); color: var(--acento); overflow-wrap: anywhere; }
+.guia-uso { font-size: var(--fs-2); line-height: 1.4; }
+.guia-paq { color: var(--texto-2); font-size: var(--fs-1); }
+@media (max-width: 600px) { #modal .guia-fila { grid-template-columns: 1fr; } }
 
 /* ===== Menús desplegables (Insertar, Más acciones) ===== */
 .menu { position: fixed; z-index: 100; min-width: 200px; max-width: calc(100vw - 16px); display: flex; flex-direction: column; padding: var(--s1); background: var(--superficie); border: 1px solid var(--borde); border-radius: var(--r2); box-shadow: var(--sombra); }

@@ -39,6 +39,7 @@
     <symbol id="i-alerta" viewBox="0 0 16 16"><path d="M8 2.5l6 10.5H2z"/><path d="M8 6.5v3M8 11.3v.2"/></symbol>
     <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.5 3.5L13 4.5"/></symbol>
     <symbol id="i-buscar" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4"/><path d="M10 10l3.5 3.5"/></symbol>
+    <symbol id="i-comandos" viewBox="0 0 16 16"><path d="M2.5 3l4 10M9 5h5M9 8h5M9 11h5"/></symbol>
     <symbol id="i-lista" viewBox="0 0 16 16"><path d="M6 4h8M6 8h8M6 12h8M2.5 4h.5M2.5 8h.5M2.5 12h.5"/></symbol>
     <symbol id="i-esquema" viewBox="0 0 16 16"><path d="M2.5 3.5h11M5 7h8.5M5 10.5h8.5M7.5 14h6"/><path d="M2.5 7v.01M2.5 10.5v.01"/></symbol>
     <symbol id="i-todo" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M5.2 8.2l1.9 1.9 3.7-3.9"/></symbol>
@@ -76,6 +77,7 @@
   <span id="mensaje" class="mensaje" role="status"></span>
   <button id="btn-compilar-cab" class="primario" title="Compilar (Ctrl+Enter)" hidden><svg class="icono"><use href="#i-play"/></svg>Compilar</button>
   <button id="btn-insertar" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-insertar" title="Insertar una tabla, una figura o un PNG"><svg class="icono"><use href="#i-mas"/></svg>Insertar<svg class="icono"><use href="#i-abajo"/></svg></button>
+  <button id="btn-comandos" title="Comandos de LaTeX: para qué sirve cada uno e insertarlos (Mayús+F1)" aria-label="Comandos de LaTeX"><svg class="icono"><use href="#i-comandos"/></svg><span>Comandos</span></button>
   <button id="btn-historial" title="Versiones anteriores del fichero abierto: comparar y restaurar"><svg class="icono"><use href="#i-reloj"/></svg>Historial</button>
   <button id="btn-zip" title="Descarga el proyecto completo en un ZIP para abrirlo en Overleaf u otro editor LaTeX" aria-label="Descargar LaTeX"><svg class="icono"><use href="#i-descargar"/></svg><span>Descargar LaTeX</span></button>
   <button id="btn-version" title="Guarda una versión local de los ficheros que elijas (git, sin push)"><svg class="icono"><use href="#i-git"/></svg>Guardar versión</button>
@@ -350,6 +352,7 @@
 <script src="static/vendor/addon/fold/foldcode.min.js"></script>
 <script src="static/vendor/addon/fold/foldgutter.min.js"></script>
 <script src="static/autocomplete.js"></script>
+<script src="static/guia_latex.js"></script>
 <script src="static/ecuaciones.js"></script>
 <script src="static/diagnostico_refs.js"></script>
 <script src="static/app.js"></script>

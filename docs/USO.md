@@ -39,6 +39,7 @@ En los demás proyectos se listan todos los `.tex` y `.bib`, sin una estructura 
 
 - El texto se guarda solo unos segundos después de dejar de escribir. La cabecera indica «guardado».
 - Al teclear `\` aparecen comandos y entornos. Dentro de `\cite{` puedes buscar por clave, autor, año o título; dentro de `\ref{`, entre las etiquetas, y dentro de `\gls{`, entre las siglas.
+- **Comandos** (o Mayús+F1) abre la lista de comandos de LaTeX, con para qué sirve cada uno y qué paquete necesita. Arriba están los recomendados. Se puede buscar por comando o por uso («negrita», «tabla»). Al pulsar uno se inserta en el cursor; si hay texto seleccionado, queda dentro.
 - La columna izquierda tiene pestañas para los ficheros, el esquema, los `\todo` pendientes, la búsqueda en todo el proyecto y las figuras.
 - **Esquema.** La pestaña muestra los títulos (`\part` a `\subsubsection`) y las figuras y tablas. Dos botones, «Este fichero» y «Todo el proyecto», eligen el alcance, y la aplicación recuerda tu elección. «Este fichero» es el esquema del fichero abierto y se actualiza mientras escribes. «Todo el proyecto» sigue el documento principal y pone cada `\input`, `\include` o `\subfile` justo donde aparece, así que ves el índice en el orden real del documento. El nombre del fichero encabeza cada tramo, también cuando se vuelve al principal tras un `\input`. Un clic o Enter en una fila abre ese fichero en esa línea, y la sección donde está el cursor queda marcada. Una fila con la etiqueta «falta» es un `\input` cuyo fichero no existe; «ciclo», uno que se incluye a sí mismo, y «límite», una cadena de más de 20 `\input` anidados: esos no se expanden. El esquema del proyecto se vuelve a pedir al guardar, al volver a la pestaña y al abrir otro proyecto, no a cada tecla. Si hay figuras o tablas, cuelgan del último título. La sangría es relativa al título más alto del proyecto: un artículo que empieza en `\section` no queda sangrado.
 - **Pendientes.** La pestaña recoge los `\todo{…}`, los `% TODO` y los `% FIXME` de todo el proyecto, agrupados por fichero; un clic lleva a la línea. Para indicar de quién es cada uno, escribe `% TODO(Ana): texto`, `% FIXME(Ana) texto` o `\todo[author=Ana]{texto}` (con llaves si el nombre lleva espacios: `author={Ana López}`). Si hay autores, un selector encima de la lista filtra por uno de ellos o por «Sin autor», y el contador dice «N de M pendientes»; la insignia de la pestaña cuenta siempre todos. **Exportar**, en la cabecera de la pestaña (o «Exportar pendientes (TODOs)» en Ctrl+K), muestra la lista filtrada con fichero, línea, autor y texto, y permite **Copiar como texto** o **Imprimir o guardar PDF**; si el navegador bloquea la ventana de impresión, permite las ventanas emergentes para la aplicación.
@@ -353,6 +354,7 @@ Es una copia para leer o comentar: los cambios hechos en Word no vuelven al LaTe
 | Teclas | Acción |
 |---|---|
 | F1 | Todos los atajos |
+| Mayús+F1 | Comandos de LaTeX |
 | Ctrl+K | Todos los comandos y ficheros |
 | Ctrl+S | Guardar |
 | Ctrl+Enter | Compilar |

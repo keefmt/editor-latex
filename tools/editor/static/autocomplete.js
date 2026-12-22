@@ -1,6 +1,7 @@
 /* Autocompletado de comandos LaTeX para el editor de la tesis.
  *
- * Expone window.TesisAutocomplete = { instalar(cm, getDatos), paradas(cm, desde, hasta, saltarYa) }.
+ * Expone window.TesisAutocomplete = { instalar(cm, getDatos), paradas(cm, desde, hasta, saltarYa),
+ *   insertar(cm, plantilla, desde, hasta), bloqueEntorno(nombre) }; los dos últimos los usa la guía de comandos.
  * getDatos() devuelve el objeto de /api/completions:
  *   { cites:[str], citas_info:{clave: 'Autor (año). Título'}, labels:[str],
  *     labels_info:{etiqueta: 'pie o título'}, macros:[{nombre,nargs}], siglas:[{clave,corta,larga}],
@@ -380,5 +381,5 @@
   let reabrirEnArgumento = () => {};
 
   // Expuesto para pruebas
-  (typeof window !== 'undefined' ? window : globalThis).TesisAutocomplete = { instalar, paradas, _interno: { filtrar, sinBarra, CMDS, ENTORNOS, CONTEXTOS } };
+  (typeof window !== 'undefined' ? window : globalThis).TesisAutocomplete = { instalar, paradas, insertar, bloqueEntorno, _interno: { filtrar, sinBarra, CMDS, ENTORNOS, CONTEXTOS } };
 })();
